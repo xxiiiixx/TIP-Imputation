@@ -90,6 +90,14 @@ python tools/inspect_data.py --config configs/dvm.yaml --set data.root=datasets/
 
 官方导入不能撤销原来的预填补/统计处理，不能恢复原物理单位；它与 raw 协议不是同一数据基准，不应混表比较。
 
+## Notebook 完整性断言失败
+
+若 `frame[fields].notna().all().all()` 失败，说明清洗返回表仍有缺失。v3 的 `merge_tables` 已在返回前对这 17 列执行 `dropna`；优先检查旧内核缓存和脚本/Notebook 混用，不能仅凭异常确定原因，也不要删除断言或在 Notebook 末尾重复清洗绕过它。
+
+先同步整个项目，再重启内核并从第一个代码单元执行。Notebook 会重新加载 `prepare.py`，显示实际源码路径和 `raw_complete_case_train_only_v3` 协议；请检查路径确实属于当前项目。清洗计数最后应有“完整样本清洗”和“完整样本筛选车型”两行。
+
+若仍失败，请保留报错中各字段缺失数，以及源码路径、协议和完整阶段计数。后续划分/编码/保存暂不执行，避免使用旧 frame。
+
 ## 训练与评测
 
 所有超参仍集中在一个 YAML，`--set` 只覆盖已有键。默认 batch=256、epoch=500、dim=512、表格/融合各 4 层；ResNet50 **随机初始化、全部可训练**。
