@@ -1,11 +1,11 @@
 seed: 2022
 stage: pretrain                    # pretrain | impute
 method: tip                        # tip | tabular | gated
-output: runs/tip
+output: runs/tip_complete_v3         # 新协议使用独立训练目录
 init_checkpoint: null              # 仅热启动权重，重新建立优化器
 resume: null                       # 恢复完整训练状态
 data:
-  root: datasets/dvm_prepared
+  root: datasets/dvm_complete_v3    # 仅完整原始样本；不覆盖 v2 数据
   image_root: datasets/DVM/resized_DVM
   image_size: 128
   batch_size: 256
