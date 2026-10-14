@@ -1,2 +1,163 @@
 # TIP-Imputation
-Lightweight TIP baseline and image-assisted mixed-type tabular imputation on DVM.
+
+基于官方 TIP 的 DVM 图像辅助表格填补项目。沿用上一轮技术路线：**ResNet50 + 表格 Transformer + 跨模态融合 + ITC/ITM/MTR 预训练**，随后独立执行数值/类别填补适配。默认参数不变，不含 Hydra、WandB、其他数据集或下游分类任务。
+
+官方来源：[siyi-wind/TIP](https://github.com/siyi-wind/TIP/tree/87c19085843314262ccc077a86ebb3368d903727)。逐项差异、原因和优缺点见 [TIP_differences.md](TIP_differences.md)；保留的候选方法见 [METHOD.md](METHOD.md)。
+
+## 文件与阅读顺序
+
+| 文件 | 内容 |
+|---|---|
+| `preprocess_dvm.ipynb` | 从原始 CSV/JPG/NPY 到训练输入的分步预处理，建议首先阅读 |
+| `prepare.py` | Notebook 与命令行共用的数据清洗、划分、编码、保存函数 |
+| `data/dvm.py` | 逐图 NPY 加载、Mask、增强与 LightningDataModule |
+| `models/blocks.py` | 字段编码、自注意力、跨模态融合、重建头 |
+| `models/losses.py`、`models/tip.py` | 官方核心 Loss、Lightning 预训练/适配 |
+| `models/imputer.py` | 上一轮 FUG 候选原型，与 TIP 主体隔离 |
+| `train.py`、`evaluate.py`、`impute.py` | 训练、人工缺失评测、自然缺失导出 |
+| `common.py`、`configs/dvm.yaml` | 配置读取、checkpoint 加载及集中参数 |
+| `tools/` | 必要的图像转换、全量数据检查和官方权重导入 |
+
+本轮交付已移除临时测试、合成数据生成器、调试/诊断脚本、运行日志和大篇幅研究材料；不包含数据、权重或缓存。代码说明保留输入输出、Tensor Shape 和关键逻辑，不逐行解释基础语法。
+
+## 环境
+
+使用 Python 3.12，核心依赖已固定。实际验证使用 PyTorch 2.5.1 CPU、torchvision 0.20.1、Lightning 2.5.0.post0。
+
+```bash
+python -m venv .venv
+# Linux/macOS；Windows 使用 .venv\Scripts\activate
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+# Notebook 编辑/运行环境单独安装
+python -m pip install jupyterlab
+jupyter lab preprocess_dvm.ipynb
+```
+
+仅 CPU 时可先安装 CPU wheel，再安装其余依赖：
+
+```bash
+python -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements.txt
+```
+
+GPU 请使用与驱动匹配的 PyTorch wheel。未做 GPU 验证。无需安装 lightly/bolts，等价投影与调度逻辑已直接写在模型中。
+
+## 数据准备
+
+本次修正了上一版保留基础字段缺失行的问题：恢复官方前期两次 dropna（包括 viewpoint），在清洗后筛选车型≥100。Notebook/CLI 会输出每阶段广告数、车型数和减少数量，metadata 同时记录。数据协议更新为 `raw_official_clean_train_only_v2`。
+
+**更新后请重启 Notebook 内核，从第一个单元格重跑，并重新预训练。** Python 会缓存已导入函数，只重跑后面的单元格可能仍使用旧逻辑。建议备份旧输出或换一个 `data.root`；不要把旧 metadata、索引或 checkpoint 与新数据混用。本次没有实际 DVM 表，不能承诺重跑后恰为官方广告数/286 类。
+
+在 `configs/dvm.yaml` 修改三个路径：`prepare.raw_root`、`data.image_root`、`data.root`。默认结构：
+
+```text
+datasets/DVM/
+├── tables_V2.0/
+│   ├── Ad_table.csv
+│   ├── Price_table.csv
+│   ├── Image_table.csv
+│   └── Ad_table (extra).csv
+└── resized_DVM/<文件名前四段>/<Image_name>.jpg 或 .npy
+```
+
+从项目根目录打开 **`preprocess_dvm.ipynb`，按顺序执行全部单元格**。它展示输入表、缺失情况、划分比例、词典/标准化统计、样本索引、图像 shape/dtype，以及 Dataset 最终接收的输入。恢复官方前期两次 dropna，并在清洗后筛选车型；只在 train 拟合统计量，后续物理尺寸缺失单独保留，不按车型补目标、不加尺寸 jitter。
+
+不使用 Notebook 时，同一流程的命令为：
+
+```bash
+python prepare.py --config configs/dvm.yaml --source raw
+python tools/convert_images.py --prepared datasets/dvm_prepared --image-root datasets/DVM/resized_DVM
+python tools/inspect_data.py --config configs/dvm.yaml
+```
+
+图像转换只补齐缺少的 NPY，并检查已有 NPY。它是 **uint8 `[H,W,3]` RGB 像素**，不是预计算 ResNet 特征；训练中仍用可训练 ResNet50 获取空间网格。默认输入 128×128，视觉特征 `[B,2048,4,4]`。已有 CHW、浮点或特征数组不会被猜测性转换。
+
+准备目录保存：`metadata.json`，以及 train/val/test 各自的 `*_values.npy`（float32 `[N,17]`）、`*_observed.npy`（bool 同形状）、`*_manifest.csv`（sample_id,image_npy）。类别在前 4 列，数值在后 13 列；类别 ID 为每列局部编码，模型内部再加 offset。
+
+`observed=False` 还包括词表外类别，数量写入 metadata 的 OOV 统计。这些单元没有可用监督答案，不能算作评测成功；填补导出也只能输出训练词表中的类别。数值逆变换恢复原单位，但存在 float32 舍入。
+
+若已有官方导出，可使用原有导入功能，保持其数值不变：
+
+```bash
+python prepare.py --config configs/dvm.yaml --source official --official-dir datasets/DVM/features --set data.root=datasets/dvm_official
+python tools/inspect_data.py --config configs/dvm.yaml --set data.root=datasets/dvm_official
+```
+
+所需文件：每个 split 的 `*_ids_all_views.pt`、`*_paths_all_views.pt`、`dvm_full_features_*_noOH_all_views.csv`、`dvm_features_*_noOH_all_views_physical_jittered_50_reordered.csv`，以及 `tabular_lengths_all_views_physical_reordered.pt`。仅加载可信 PT/checkpoint。之后训练/评测也必须指定相同 `data.root`。
+
+官方导入不能撤销原来的预填补/统计处理，不能恢复原物理单位；它与 raw 协议不是同一数据基准，不应混表比较。
+
+## 训练与评测
+
+所有超参仍集中在一个 YAML，`--set` 只覆盖已有键。默认 batch=256、epoch=500、dim=512、表格/融合各 4 层；ResNet50 **随机初始化、全部可训练**。
+
+```bash
+# TIP 官方三损失预训练
+python train.py --config configs/dvm.yaml
+# 对照官方最后 epoch 协议，使用 last.ckpt
+python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip/checkpoints/last.ckpt --set evaluation.output=runs/tip_direct.json
+# 相同预训练基础上的 MTR 填补适配
+python train.py --config configs/dvm.yaml --set stage=impute output=runs/tip_mtr init_checkpoint=runs/tip/checkpoints/last.ckpt trainer.max_epochs=100
+python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip_mtr/checkpoints/best.ckpt --set evaluation.output=runs/tip_mtr.json
+# 训练集均值/众数对照
+python evaluate.py --config configs/dvm.yaml --baseline mean_mode --set evaluation.output=runs/mean_mode.json
+```
+
+训练保存 `last.ckpt` 及按 val/loss 选择的 `best.ckpt`。**best 与官方最后 epoch 是不同选模协议**。同一比较组必须统一 checkpoint 选择；固定验证 mask 降低部分波动，但 ITM 负样本仍随机。
+
+```bash
+# 从同一配置恢复完整训练状态；max_epochs 仍是原来的总 epoch 数
+python train.py --config configs/dvm.yaml --set resume=runs/tip/checkpoints/last.ckpt
+# 已有官方权重的严格参数名转换；仅用于推理或热启动，不用于 resume
+python tools/import_checkpoint.py --config configs/dvm.yaml --input checkpoints/official_tip.ckpt --output checkpoints/converted_tip.ckpt --set data.root=datasets/dvm_official
+```
+
+`init_checkpoint` 只读参数并重新建立优化器；`resume` 恢复完整训练状态，二者不要同时配置。官方 checkpoint 的真实文件尚未提供，映射仅通过合成验证。
+
+## 保留的候选方法与消融
+
+```bash
+# FUG 候选原型，参数与上一轮一致
+python train.py --config configs/dvm.yaml --set stage=impute method=gated output=runs/fug init_checkpoint=runs/tip/checkpoints/last.ckpt trainer.max_epochs=100
+python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.output=runs/fug.json
+# 去图像适配：模型 forward 不读取图像
+python train.py --config configs/dvm.yaml --set stage=impute method=tabular output=runs/tabular init_checkpoint=runs/tip/checkpoints/last.ckpt trainer.max_epochs=100
+# 无效用监督；同时关闭错配，隔离门控监督的作用
+python train.py --config configs/dvm.yaml --set stage=impute method=gated gate.utility_weight=0 gate.shuffle_probability=0 output=runs/no_utility init_checkpoint=runs/tip/checkpoints/last.ckpt trainer.max_epochs=100
+```
+
+其他既有消融键：`gate.expert_weight=0` 移除专家辅助监督；`gate.fixed_weight=0.5 gate.utility_weight=0` 固定等权；`gate.shuffle_probability=0` 关闭训练图像错配。改变训练参数需训练独立 run；evaluate 从 checkpoint 恢复模型配置，不能通过改 YAML 冒充重新训练。
+
+## 评价指标与导出
+
+```bash
+python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.mask_rate=0.3 evaluation.output=runs/mcar30.json
+python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.mechanism=mar evaluation.mask_rate=0.3 evaluation.output=runs/mar.json
+python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.mechanism=mnar evaluation.mask_rate=0.3 evaluation.output=runs/mnar.json
+python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.mechanism=column 'evaluation.fields=[0,1]' evaluation.output=runs/column.json
+python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.image=shuffle evaluation.output=runs/shuffle.json
+python impute.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --output runs/filled.csv
+```
+
+指标仅在有真值且被人工遮盖的单元上计算。类别逐字段 Accuracy/Macro-F1；数值逐字段 MAE/RMSE，跨字段只平均标准化误差。默认类别 global 解码保留官方输出空间，`evaluation.categorical_decoding=legal` 限定字段类别；不能用不同策略比较方法。自然缺失 CSV 固定 legal 解码，不覆盖 prepared 数据中 observed=True 的单元。
+
+MAR 要求 anchor 始终可见，默认字段 4=Wheelbase；真实数据不满足时需指定可用条件字段并报告。MNAR 只是模拟器按字段自身值生成 mask，模型不能读取隐藏真值；类别 ID 的顺序没有天然数值意义。缺失比例、种子与机制必须随结果报告，同一个评测 mask 用于所有方法。
+
+运行输出：配置/metadata、CSV 指标、best/last checkpoint、耗时及参数量摘要；评测 JSON+NPZ（预测、真值、mask、ID）；填补 CSV+filled_mask.npy。NPZ 内真值只作离线评分，不得重新作为推理输入。
+
+## 验证与限制
+
+上一轮完成核心数值对照、前向/反向、数据处理检查、合成原始 CSV/JPG 的 Notebook 逐单元执行及与 CLI 输出一致性检查、Lightning 短训练、填补评测和导出。Notebook 代码在同一 IPython 会话依次执行；当前环境不允许启动 Jupyter TCP 内核，未验证浏览器交互界面。按要求不交付测试代码与详细报告。
+
+实际 DVM/用户 NPY、真实官方 checkpoint 和 GPU 未提供，尚未验证真实数据上的训练结果或方法收益。FUG 仍有新颖性重合风险，本轮不作提升声明。
+
+仅支持单设备；ITM 每批至少两条样本，保留官方末尾小批次，末批恰好 1 条时请调整 batch_size。小规模短跑须满足 `trainer.max_epochs > optim.warmup_epochs`。完整多 worker 随机数消费不保证逐 bit 重放。正式训练前先短跑测量资源，不从合成 CPU 时间估算 500 epoch 成本。
+
+本次清洗修正已针对合成表验证两次删行、清洗后车型阈值、viewpoint 缺失、物理缺失保留和阶段计数；未重复执行无改动的模型训练。
+
+## 仓库协作
+
+本项目位于独立仓库 `xxiiiixx/TIP-Imputation`；安装、Notebook 与训练命令均从仓库根目录执行。
+
+每项修改使用独立分支和 PR，记录修改动机、实际验证及未运行项。真实 DVM 的阶段计数和指标需实际运行后记录；数据、权重、环境与运行产物留在本地，已由本目录 `.gitignore` 排除。

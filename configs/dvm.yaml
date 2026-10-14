@@ -1,0 +1,84 @@
+seed: 2022
+stage: pretrain                    # pretrain | impute
+method: tip                        # tip | tabular | gated
+output: runs/tip
+init_checkpoint: null              # 仅热启动权重，重新建立优化器
+resume: null                       # 恢复完整训练状态
+data:
+  root: datasets/dvm_prepared
+  image_root: datasets/DVM/resized_DVM
+  image_size: 128
+  batch_size: 256
+  num_workers: 10
+  pin_memory: true
+  corruption_rate: 0.3
+  mask_rate: 0.5
+  augmentation_rate: 0.95
+  crop_scale: [0.08, 1.0]
+  color_jitter: 0.8
+  color_probability: 0.8
+  gray_probability: 0.2
+  blur_probability: 0.5
+  blur_kernel: 29
+  blur_sigma: [0.1, 2.0]
+  horizontal_probability: 0.5
+  val_seed: 2023
+prepare:
+  raw_root: datasets/DVM
+  minimum_model_count: 100
+  test_fraction: 0.5
+  val_fraction_of_remainder: 0.2
+  seed: 2022
+model:
+  dim: 512
+  tab_layers: 4
+  fusion_layers: 4
+  heads: 8
+  mlp_ratio: 4
+  embedding_dropout: 0.0
+  dropout: 0.0
+  projection_dim: 128
+  resnet_weights: none              # 官方默认：随机初始化、全部可训练
+loss:
+  temperature: 0.1
+  itc_alpha: 0.5
+  weights: [1.0, 1.0, 1.0]          # ITC、ITM、MTR；按权重之和归一化
+optim:
+  lr: 0.0003
+  weight_decay: 0.0000015
+  betas: [0.9, 0.999]
+  eps: 1.0e-8
+  warmup_epochs: 10
+trainer:
+  accelerator: auto
+  devices: 1
+  precision: 32-true
+  max_epochs: 500
+  deterministic: true
+  enable_progress_bar: true
+  log_every_n_steps: 20
+  num_sanity_val_steps: 2
+  limit_train_batches: 1.0
+  limit_val_batches: 1.0
+  check_val_every_n_epoch: 1
+  gradient_clip_val: 0.0
+  accumulate_grad_batches: 1
+gate:
+  hidden: 64
+  temperature: 1.0
+  expert_weight: 0.5
+  utility_weight: 0.1
+  shuffle_probability: 0.25
+  fixed_weight: null
+  # 上一轮候选方法参数；不属于官方 TIP。
+evaluation:
+  split: test
+  mask_rate: 0.5
+  mechanism: mcar                   # mcar | mar | mnar | column
+  seed: 2024
+  anchor: 4                         # MAR 始终可见的条件字段，默认 Wheelbase
+  strength: 1.0
+  fields: []                        # column 机制要遮盖的字段索引
+  image: normal                     # normal | zero | shuffle
+  categorical_decoding: global      # global | legal；须报告解码策略
+  output: runs/evaluation.json

@@ -1,0 +1,8 @@
+TIP-Imputation, revised 2026-10-14.
+Based on TIP by Siyi Du et al., Apache License 2.0:
+https://github.com/siyi-wind/TIP/tree/87c19085843314262ccc077a86ebb3368d903727
+Model blocks and losses are adapted/reimplemented, not an unmodified release.
+ResNet50 uses torchvision; projection behavior follows lightly 1.2.22;
+warmup-cosine formula follows Lightning Bolts 0.5.0.
+No third-party package or numerical test snapshot is bundled.
+Source files, preserved computations and deviations are documented in TIP_differences.md.
