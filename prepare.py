@@ -83,11 +83,12 @@ def read_tables(raw_root):
 
 
 def merge_tables(tables, minimum_model_count):
-    """恢复官方前期清洗，返回以 Adv_ID 为索引的未编码表。
+    """保留 17 个输入字段均完整的广告，返回以 Adv_ID 为索引的未编码表。
 
     顺序：广告/价格/图像合并 → 全表 dropna → 数值转换后二次 dropna
-    → 车型数量筛选 → 单独关联物理尺寸。阶段计数放在 frame.attrs 中。
-    尺寸缺失仍保留，不按车型制造目标；编码/标准化仍只在训练集拟合。
+    → 关联物理尺寸 → 删除任一输入缺失的行 → 车型数量筛选。
+    这是完整样本实验协议，额外删行不同于官方；阶段计数放在 frame.attrs 中。
+    不按车型补尺寸；编码/标准化仍只在训练集拟合。
     """
     ads, price, images, physical = [
         tables[k].copy() for k in ["ads", "price", "images", "physical"]
@@ -131,16 +132,23 @@ def merge_tables(tables, minimum_model_count):
     # 不在此按全体样本标准化；统计量仍由 encode 在 train 上拟合。
     df = df[columns].dropna().copy()
     record("第二次清洗：数值转换后 dropna", df)
-    counts = df["Genmodel_ID"].value_counts()
-    df = df[df["Genmodel_ID"].isin(counts[counts >= minimum_model_count].index)].copy()
-    record(f"清洗后筛选车型：至少 {minimum_model_count} 条", df)
-
     dimensions = NUMERICAL[:4]
     df = df.merge(physical[["Adv_ID"] + dimensions], on="Adv_ID", how="left", validate="one_to_one")
     for column in dimensions:
         df[column] = pd.to_numeric(df[column], errors="coerce")
     df[dimensions] = df[dimensions].mask(df[dimensions] <= 0)
-    record("单独关联物理尺寸（不按尺寸删行）", df)
+    record("关联物理尺寸（非法尺寸记缺失）", df)
+    # 完整样本按最终 17 个输入字段判断；空白类别、无穷数也不能作为答案。
+    df[CATEGORICAL] = df[CATEGORICAL].replace(r"^\s*$", np.nan, regex=True)
+    df[NUMERICAL] = df[NUMERICAL].replace([np.inf, -np.inf], np.nan)
+    df = df.dropna(subset=CATEGORICAL + NUMERICAL).copy()
+    record("完整样本清洗：17 个输入字段均非缺失", df)
+    # 删除尺寸缺失行后再计数，否则保留的车型可能已不足阈值。
+    counts = df["Genmodel_ID"].value_counts()
+    df = df[df["Genmodel_ID"].isin(counts[counts >= minimum_model_count].index)].copy()
+    record(f"完整样本筛选车型：至少 {minimum_model_count} 条", df)
+    if df.empty:
+        raise ValueError("No complete records remain; check missingness and minimum_model_count.")
     df = df.set_index("Adv_ID")
     assert df.index.is_unique
     df.attrs["cleaning_counts"] = counts_log
@@ -184,9 +192,9 @@ def make_manifests(frames):
 
 def raw_metadata(meta):
     """记录原始数据协议；与官方已导出数据区分，避免混用评测结论。"""
-    meta["protocol"] = "raw_official_clean_train_only_v2"
+    meta["protocol"] = "raw_complete_case_train_only_v3"
     meta["notes"] = (
-        "Official early dropna stages before model-count filtering. Train-only encoding/normalization. Physical missingness retained without label-derived filling or jitter. Correctly aligned stratification."
+        "Official early dropna stages, followed by complete-case filtering over all 17 input fields including physical dimensions, then model-count filtering. Train-only encoding/normalization; validation/test OOV excluded from supervision. No label-derived filling or jitter. Correctly aligned stratification."
     )
     return meta
 

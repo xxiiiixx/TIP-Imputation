@@ -1,6 +1,6 @@
 # TIP-Imputation
 
-基于官方 TIP 的 DVM 图像辅助表格填补项目。沿用上一轮技术路线：**ResNet50 + 表格 Transformer + 跨模态融合 + ITC/ITM/MTR 预训练**，随后独立执行数值/类别填补适配。默认参数不变，不含 Hydra、WandB、其他数据集或下游分类任务。
+基于官方 TIP 的 DVM 图像辅助表格填补项目。沿用上一轮技术路线：**ResNet50 + 表格 Transformer + 跨模态融合 + ITC/ITM/MTR 预训练**，随后独立执行数值/类别填补适配。模型与优化超参不变，不含 Hydra、WandB、其他数据集或下游分类任务。
 
 官方来源：[siyi-wind/TIP](https://github.com/siyi-wind/TIP/tree/87c19085843314262ccc077a86ebb3368d903727)。逐项差异、原因和优缺点见 [TIP_differences.md](TIP_differences.md)；保留的候选方法见 [METHOD.md](METHOD.md)。
 
@@ -45,9 +45,11 @@ GPU 请使用与驱动匹配的 PyTorch wheel。未做 GPU 验证。无需安装
 
 ## 数据准备
 
-本次修正了上一版保留基础字段缺失行的问题：恢复官方前期两次 dropna（包括 viewpoint），在清洗后筛选车型≥100。Notebook/CLI 会输出每阶段广告数、车型数和减少数量，metadata 同时记录。数据协议更新为 `raw_official_clean_train_only_v2`。
+当前 raw 流程只保留 **17 个输入字段全部完整**的广告：保留官方前期两次 dropna（包括 viewpoint），关联四个物理尺寸后删除任一输入缺失的行，最后按剩余广告数筛选车型≥100。尺寸≤0、无法解析或非有限数值，以及空白类别，均按缺失处理。Notebook/CLI 输出每阶段广告数、车型数和减少数量，metadata 同时记录。
 
-**更新后请重启 Notebook 内核，从第一个单元格重跑，并重新预训练。** Python 会缓存已导入函数，只重跑后面的单元格可能仍使用旧逻辑。建议备份旧输出或换一个 `data.root`；不要把旧 metadata、索引或 checkpoint 与新数据混用。本次没有实际 DVM 表，不能承诺重跑后恰为官方广告数/286 类。
+数据协议为 `raw_complete_case_train_only_v3`。默认数据目录改为 `datasets/dvm_complete_v3`，预训练输出改为 `runs/tip_complete_v3`，避免覆盖上一版；模型、Loss、Mask 和优化参数不变。这是完整样本上的人工缺失实验，**不同于官方的数据处理，也不同于保留自然缺失的 v2**；删除可能改变车型分布，分数不能直接作为相对 v2 的性能提升。
+
+**更新后请重启 Notebook 内核，从第一个单元格重跑，并重新预训练。** 不要混用旧 metadata、索引或 checkpoint。本次没有实际 DVM 表，删除后的广告数/车型数及性能必须由真实运行确认，不能承诺等于官方。
 
 在 `configs/dvm.yaml` 修改三个路径：`prepare.raw_root`、`data.image_root`、`data.root`。默认结构：
 
@@ -61,13 +63,13 @@ datasets/DVM/
 └── resized_DVM/<文件名前四段>/<Image_name>.jpg 或 .npy
 ```
 
-从项目根目录打开 **`preprocess_dvm.ipynb`，按顺序执行全部单元格**。它展示输入表、缺失情况、划分比例、词典/标准化统计、样本索引、图像 shape/dtype，以及 Dataset 最终接收的输入。恢复官方前期两次 dropna，并在清洗后筛选车型；只在 train 拟合统计量，后续物理尺寸缺失单独保留，不按车型补目标、不加尺寸 jitter。
+从项目根目录打开 **`preprocess_dvm.ipynb`，按顺序执行全部单元格**。它展示输入表、缺失情况、划分比例、词典/标准化统计、样本索引、图像 shape/dtype，以及 Dataset 最终接收的输入。先执行前期两次 dropna，再关联尺寸并删除不完整输入，最后筛选车型；只在 train 拟合统计量，不按车型补目标、不加尺寸 jitter。
 
 不使用 Notebook 时，同一流程的命令为：
 
 ```bash
 python prepare.py --config configs/dvm.yaml --source raw
-python tools/convert_images.py --prepared datasets/dvm_prepared --image-root datasets/DVM/resized_DVM
+python tools/convert_images.py --prepared datasets/dvm_complete_v3 --image-root datasets/DVM/resized_DVM
 python tools/inspect_data.py --config configs/dvm.yaml
 ```
 
@@ -75,7 +77,7 @@ python tools/inspect_data.py --config configs/dvm.yaml
 
 准备目录保存：`metadata.json`，以及 train/val/test 各自的 `*_values.npy`（float32 `[N,17]`）、`*_observed.npy`（bool 同形状）、`*_manifest.csv`（sample_id,image_npy）。类别在前 4 列，数值在后 13 列；类别 ID 为每列局部编码，模型内部再加 offset。
 
-`observed=False` 还包括词表外类别，数量写入 metadata 的 OOV 统计。这些单元没有可用监督答案，不能算作评测成功；填补导出也只能输出训练词表中的类别。数值逆变换恢复原单位，但存在 float32 舍入。
+原始字段完整不等于编码后所有单元都可监督：验证/测试仍可能出现训练词表外类别（OOV），这些位置设置 `observed=False`，数量写入 metadata。不会利用验证/测试词表，也不会静默删除 OOV 行。这些单元没有可用监督答案，不能算作评测成功；填补导出也只能输出训练词表中的类别。数值逆变换恢复原单位，但存在 float32 舍入。
 
 若已有官方导出，可使用原有导入功能，保持其数值不变：
 
@@ -96,9 +98,9 @@ python tools/inspect_data.py --config configs/dvm.yaml --set data.root=datasets/
 # TIP 官方三损失预训练
 python train.py --config configs/dvm.yaml
 # 对照官方最后 epoch 协议，使用 last.ckpt
-python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip/checkpoints/last.ckpt --set evaluation.output=runs/tip_direct.json
+python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip_complete_v3/checkpoints/last.ckpt --set evaluation.output=runs/tip_direct.json
 # 相同预训练基础上的 MTR 填补适配
-python train.py --config configs/dvm.yaml --set stage=impute output=runs/tip_mtr init_checkpoint=runs/tip/checkpoints/last.ckpt trainer.max_epochs=100
+python train.py --config configs/dvm.yaml --set stage=impute output=runs/tip_mtr init_checkpoint=runs/tip_complete_v3/checkpoints/last.ckpt trainer.max_epochs=100
 python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip_mtr/checkpoints/best.ckpt --set evaluation.output=runs/tip_mtr.json
 # 训练集均值/众数对照
 python evaluate.py --config configs/dvm.yaml --baseline mean_mode --set evaluation.output=runs/mean_mode.json
@@ -108,7 +110,7 @@ python evaluate.py --config configs/dvm.yaml --baseline mean_mode --set evaluati
 
 ```bash
 # 从同一配置恢复完整训练状态；max_epochs 仍是原来的总 epoch 数
-python train.py --config configs/dvm.yaml --set resume=runs/tip/checkpoints/last.ckpt
+python train.py --config configs/dvm.yaml --set resume=runs/tip_complete_v3/checkpoints/last.ckpt
 # 已有官方权重的严格参数名转换；仅用于推理或热启动，不用于 resume
 python tools/import_checkpoint.py --config configs/dvm.yaml --input checkpoints/official_tip.ckpt --output checkpoints/converted_tip.ckpt --set data.root=datasets/dvm_official
 ```
@@ -119,12 +121,12 @@ python tools/import_checkpoint.py --config configs/dvm.yaml --input checkpoints/
 
 ```bash
 # FUG 候选原型，参数与上一轮一致
-python train.py --config configs/dvm.yaml --set stage=impute method=gated output=runs/fug init_checkpoint=runs/tip/checkpoints/last.ckpt trainer.max_epochs=100
+python train.py --config configs/dvm.yaml --set stage=impute method=gated output=runs/fug init_checkpoint=runs/tip_complete_v3/checkpoints/last.ckpt trainer.max_epochs=100
 python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.output=runs/fug.json
 # 去图像适配：模型 forward 不读取图像
-python train.py --config configs/dvm.yaml --set stage=impute method=tabular output=runs/tabular init_checkpoint=runs/tip/checkpoints/last.ckpt trainer.max_epochs=100
+python train.py --config configs/dvm.yaml --set stage=impute method=tabular output=runs/tabular init_checkpoint=runs/tip_complete_v3/checkpoints/last.ckpt trainer.max_epochs=100
 # 无效用监督；同时关闭错配，隔离门控监督的作用
-python train.py --config configs/dvm.yaml --set stage=impute method=gated gate.utility_weight=0 gate.shuffle_probability=0 output=runs/no_utility init_checkpoint=runs/tip/checkpoints/last.ckpt trainer.max_epochs=100
+python train.py --config configs/dvm.yaml --set stage=impute method=gated gate.utility_weight=0 gate.shuffle_probability=0 output=runs/no_utility init_checkpoint=runs/tip_complete_v3/checkpoints/last.ckpt trainer.max_epochs=100
 ```
 
 其他既有消融键：`gate.expert_weight=0` 移除专家辅助监督；`gate.fixed_weight=0.5 gate.utility_weight=0` 固定等权；`gate.shuffle_probability=0` 关闭训练图像错配。改变训练参数需训练独立 run；evaluate 从 checkpoint 恢复模型配置，不能通过改 YAML 冒充重新训练。
@@ -154,7 +156,7 @@ MAR 要求 anchor 始终可见，默认字段 4=Wheelbase；真实数据不满�
 
 仅支持单设备；ITM 每批至少两条样本，保留官方末尾小批次，末批恰好 1 条时请调整 batch_size。小规模短跑须满足 `trainer.max_epochs > optim.warmup_epochs`。完整多 worker 随机数消费不保证逐 bit 重放。正式训练前先短跑测量资源，不从合成 CPU 时间估算 500 epoch 成本。
 
-本次清洗修正已针对合成表验证两次删行、清洗后车型阈值、viewpoint 缺失、物理缺失保留和阶段计数；未重复执行无改动的模型训练。
+本次完整样本修改通过合成表验证：部分/全部尺寸缺失、非法尺寸、基础字段缺失、空白类别、删行后车型阈值、阶段计数、固定种子划分、训练集统计、OOV 和保存后的图像索引对齐。全部 Python 与 Notebook 代码单元通过语法检查。本轮环境缺少 PyTorch，验证直接执行实际源码中的预处理函数，未重跑完整 Notebook、模型训练或真实 DVM；不能据此声称性能提升。
 
 ## 仓库协作
 
