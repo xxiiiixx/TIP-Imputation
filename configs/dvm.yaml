@@ -5,8 +5,8 @@ output: runs/tip_complete_v3         # 新协议使用独立训练目录
 init_checkpoint: null              # 仅热启动权重，重新建立优化器
 resume: null                       # 恢复完整训练状态
 data:
-  root: datasets/dvm_complete_v3    # 仅完整原始样本；不覆盖 v2 数据
-  image_root: datasets/DVM/resized_DVM
+  root: /backup01/caiwang/DVM/dvm_complete_v3    # 仅完整原始样本；不覆盖 v2 数据
+  image_root: /backup01/caiwang/DVM/resized_DVM
   image_size: 128
   batch_size: 256
   num_workers: 10
@@ -24,7 +24,7 @@ data:
   horizontal_probability: 0.5
   val_seed: 2023
 prepare:
-  raw_root: datasets/DVM
+  raw_root: /backup01/caiwang/DVM
   minimum_model_count: 100
   test_fraction: 0.5
   val_fraction_of_remainder: 0.2
