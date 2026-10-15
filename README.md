@@ -100,21 +100,48 @@ python tools/inspect_data.py --config configs/dvm.yaml --set data.root=datasets/
 
 ## 训练与评测
 
-所有超参仍集中在一个 YAML，`--set` 只覆盖已有键。默认 batch=256、epoch=500、dim=512、表格/融合各 4 层；ResNet50 **随机初始化、全部可训练**。
+所有超参仍集中在一个 YAML，`--set` 只覆盖已有键。默认 batch=256、最多 500 epoch、dim=512、表格/融合各 4 层；ResNet50 **随机初始化、全部可训练**。
 
 ```bash
-# TIP 官方三损失预训练
+# TIP 三损失预训练；当前默认按 val/mtr 选模并早停
 python train.py --config configs/dvm.yaml
-# 对照官方最后 epoch 协议，使用 last.ckpt
-python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip_complete_v3/checkpoints/last.ckpt --set evaluation.output=runs/tip_direct.json
+# 填补研究使用验证重建损失最低的 best.ckpt
+python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip_complete_v3/checkpoints/best.ckpt --set evaluation.output=runs/tip_direct.json
 # 相同预训练基础上的 MTR 填补适配
-python train.py --config configs/dvm.yaml --set stage=impute output=runs/tip_mtr init_checkpoint=runs/tip_complete_v3/checkpoints/last.ckpt trainer.max_epochs=100
+python train.py --config configs/dvm.yaml --set stage=impute output=runs/tip_mtr init_checkpoint=runs/tip_complete_v3/checkpoints/best.ckpt trainer.max_epochs=100
 python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip_mtr/checkpoints/best.ckpt --set evaluation.output=runs/tip_mtr.json
 # 训练集均值/众数对照
 python evaluate.py --config configs/dvm.yaml --baseline mean_mode --set evaluation.output=runs/mean_mode.json
 ```
 
-训练保存 `last.ckpt` 及按 val/loss 选择的 `best.ckpt`。**best 与官方最后 epoch 是不同选模协议**。同一比较组必须统一 checkpoint 选择；固定验证 mask 降低部分波动，但 ITM 负样本仍随机。
+训练保存 `last.ckpt` 以及验证指标最低的 `best.ckpt`。默认以 **`val/mtr`** 同时控制选模和早停，500 是训练上限，不要求一定跑满；关闭早停才执行固定轮数。
+
+```yaml
+early_stopping:
+  enabled: true
+  monitor: val/mtr
+  patience: 50
+  min_delta: 0.0001
+```
+
+- `val/mtr` 是已有的重建损失：人工遮盖位置上的类别负对数概率与标准化数值 MSE 分别平均，再取两者均值；沿用按 batch 大小加权的 epoch 日志。它不是原单位 RMSE，也不是全部验证单元的重新归约。
+- `val/loss` 在预训练时是 `(ITC+ITM+MTR)/3`；门控适配时还含专家/门控辅助项。用 `val/mtr` 选模更直接对应填补，但训练仍保留原损失，ITC/ITM 继续记录。
+- 验证按 `val_seed+行号` 固定 mask，图像只 resize。早停在完整验证结束后检查；默认每轮验证一次，连续 50 次没有超过 `1e-4` 的绝对下降才停止。patience 统计验证次数，不是梯度步；调整验证频率后不能再直接等同轮数。NaN/inf 会触发非有限值停止，需要排查数值问题。
+- `patience=50`、`min_delta=1e-4` 是保守起点，未依据真实训练曲线调优。`best.ckpt` 按严格最低值保存，不要求超过 min_delta；因此微小改善可能更新 best，却不重置早停计数。
+- 停止后不会自动把内存模型或 `last.ckpt` 回退到 best。评测和后续适配明确加载 `best.ckpt`；`last.ckpt` 用于恢复训练。关闭文件名自动加版本号，当前 run 的最佳模型始终写入 `best.ckpt`。**新实验使用新的 output，避免覆盖既有 run。**
+- cosine 调度的终点仍为 500，不会因早停自动压缩。因此早停可能在后期较低学习率阶段之前结束；若曲线仅暂时平台，应延长耐心值或用关闭早停的对照检验。同一实验组统一 mask、选模和早停规则，测试集不参与选择。
+
+```bash
+# 已有训练目录时，为这次 val/mtr 早停实验新建输出目录
+python train.py --config configs/dvm.yaml --set output=runs/tip_mtr_earlystop
+python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip_mtr_earlystop/checkpoints/best.ckpt --set evaluation.output=runs/tip_mtr_earlystop/test.json
+# 固定 500 轮对照：最后一轮权重用于比较，不能称为早停结果
+python train.py --config configs/dvm.yaml --set early_stopping.enabled=false early_stopping.monitor=val/loss output=runs/tip_fixed500
+python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip_fixed500/checkpoints/last.ckpt --set evaluation.output=runs/tip_fixed500/test.json
+```
+
+**早停 / best 选模偏离官方固定预算、最后 epoch 协议**。固定 500 轮也不撤销 raw v3 与官方数据预处理的差异。模型结构和三项预训练损失均不因早停改变。
+
 
 ```bash
 # 从同一配置恢复完整训练状态；max_epochs 仍是原来的总 epoch 数
@@ -123,18 +150,18 @@ python train.py --config configs/dvm.yaml --set resume=runs/tip_complete_v3/chec
 python tools/import_checkpoint.py --config configs/dvm.yaml --input checkpoints/official_tip.ckpt --output checkpoints/converted_tip.ckpt --set data.root=datasets/dvm_official
 ```
 
-`init_checkpoint` 只读参数并重新建立优化器；`resume` 恢复完整训练状态，二者不要同时配置。官方 checkpoint 的真实文件尚未提供，映射仅通过合成验证。
+`init_checkpoint` 只读参数并重新建立优化器；`resume` 恢复完整训练状态，二者不要同时配置。 新版 checkpoint 续训要求早停配置一致，并恢复其 best_score/wait_count；使用相同 output 可保留完整选模记录。旧版没有早停状态时，可以从 last 继续，计数从恢复后的验证开始；默认监控从 val/loss 改为 val/mtr 时，best 也只覆盖恢复后的验证，不能冒称整个历史最佳。为旧版迁移使用新 output 并单独标记该实验，不改变 max_epochs。官方 checkpoint 的真实文件尚未提供，映射仅通过合成验证。
 
 ## 保留的候选方法与消融
 
 ```bash
 # FUG 候选原型，参数与上一轮一致
-python train.py --config configs/dvm.yaml --set stage=impute method=gated output=runs/fug init_checkpoint=runs/tip_complete_v3/checkpoints/last.ckpt trainer.max_epochs=100
+python train.py --config configs/dvm.yaml --set stage=impute method=gated output=runs/fug init_checkpoint=runs/tip_complete_v3/checkpoints/best.ckpt trainer.max_epochs=100
 python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.output=runs/fug.json
 # 去图像适配：模型 forward 不读取图像
-python train.py --config configs/dvm.yaml --set stage=impute method=tabular output=runs/tabular init_checkpoint=runs/tip_complete_v3/checkpoints/last.ckpt trainer.max_epochs=100
+python train.py --config configs/dvm.yaml --set stage=impute method=tabular output=runs/tabular init_checkpoint=runs/tip_complete_v3/checkpoints/best.ckpt trainer.max_epochs=100
 # 无效用监督；同时关闭错配，隔离门控监督的作用
-python train.py --config configs/dvm.yaml --set stage=impute method=gated gate.utility_weight=0 gate.shuffle_probability=0 output=runs/no_utility init_checkpoint=runs/tip_complete_v3/checkpoints/last.ckpt trainer.max_epochs=100
+python train.py --config configs/dvm.yaml --set stage=impute method=gated gate.utility_weight=0 gate.shuffle_probability=0 output=runs/no_utility init_checkpoint=runs/tip_complete_v3/checkpoints/best.ckpt trainer.max_epochs=100
 ```
 
 其他既有消融键：`gate.expert_weight=0` 移除专家辅助监督；`gate.fixed_weight=0.5 gate.utility_weight=0` 固定等权；`gate.shuffle_probability=0` 关闭训练图像错配。改变训练参数需训练独立 run；evaluate 从 checkpoint 恢复模型配置，不能通过改 YAML 冒充重新训练。
@@ -154,7 +181,7 @@ python impute.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/bes
 
 MAR 要求 anchor 始终可见，默认字段 4=Wheelbase；真实数据不满足时需指定可用条件字段并报告。MNAR 只是模拟器按字段自身值生成 mask，模型不能读取隐藏真值；类别 ID 的顺序没有天然数值意义。缺失比例、种子与机制必须随结果报告，同一个评测 mask 用于所有方法。
 
-运行输出：配置/metadata、CSV 指标、best/last checkpoint、耗时及参数量摘要；评测 JSON+NPZ（预测、真值、mask、ID）；填补 CSV+filled_mask.npy。NPZ 内真值只作离线评分，不得重新作为推理输入。
+运行输出：配置/metadata、CSV 指标、best/last checkpoint、耗时及参数量摘要；profile.json 另记录 monitor、best_score、epochs_completed 和 early_stopped；评测 JSON+NPZ（预测、真值、mask、ID）；填补 CSV+filled_mask.npy。NPZ 内真值只作离线评分，不得重新作为推理输入。
 
 ## 验证与限制
 
