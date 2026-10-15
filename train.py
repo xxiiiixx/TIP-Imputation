@@ -75,6 +75,7 @@ def main():
             print("旧 checkpoint 无早停记录：新早停从恢复后的验证开始计数；建议使用新的 output 目录。")
 
     out = Path(cfg["output"])
+    print(f"输出目录: {out}")
     out.mkdir(parents=True, exist_ok=True)
 
     # 保存本次实验配置和数据元信息，保证结果可追溯。

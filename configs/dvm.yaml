@@ -1,7 +1,7 @@
 seed: 2022
 stage: pretrain                    # pretrain | impute
 method: tip                        # tip | tabular | gated
-output: runs/tip_complete_v3         # 新协议使用独立训练目录
+output: /backup01/caiwang/DVM/runs/tip_complete_v3         # 新协议使用独立训练目录
 init_checkpoint: null              # 仅热启动权重，重新建立优化器
 resume: null                       # 恢复完整训练状态
 early_stopping:
@@ -86,4 +86,4 @@ evaluation:
   fields: []                        # column 机制要遮盖的字段索引
   image: normal                     # normal | zero | shuffle
   categorical_decoding: global      # global | legal；须报告解码策略
-  output: runs/evaluation.json
+  output: /backup01/caiwang/DVM/runs/evaluation.json
