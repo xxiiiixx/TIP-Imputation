@@ -30,6 +30,11 @@ def read_config(path, overrides=()):
     assert cfg["data"]["batch_size"] >= 2
     assert 0 <= cfg["data"]["mask_rate"] <= 1
     assert all(w >= 0 for w in cfg["loss"]["weights"]) and sum(cfg["loss"]["weights"]) > 0
+    selection = cfg["early_stopping"]
+    assert selection["monitor"] in ("val/mtr", "val/loss")
+    assert isinstance(selection["enabled"], bool)
+    assert isinstance(selection["patience"], int) and selection["patience"] > 0
+    assert selection["min_delta"] >= 0
     return cfg
 
 

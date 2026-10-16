@@ -61,46 +61,67 @@ def metrics(pred, truth, mask, meta):
 
 
 def main():
-    """读取模型或训练集均值/众数基线，执行固定评测 mask，导出 JSON 和预测 NPZ。"""
+    """
+    执行固定 Masked-cell 评测并导出指标与预测结果。
+
+    Notes:
+        baseline 仅从训练集统计均值/众数，避免使用评测集信息造成数据泄漏。
+        模型评测固定使用数据集提供的 fixed_mask，确保不同模型之间采用一致的评测单元。
+    """
+
     p = argparse.ArgumentParser()
     p.add_argument("--config", default="configs/dvm.yaml")
     p.add_argument("--checkpoint")
     p.add_argument("--baseline", choices=["mean_mode"])
     p.add_argument("--set", nargs="*", default=[])
     a = p.parse_args()
+
     cfg = read_config(a.config, a.set)
     pl.seed_everything(cfg["evaluation"]["seed"], workers=True)
+
     meta = load_metadata(cfg["data"]["root"])
     nc = len(meta["categorical"])
+
+    # evaluation=True 保证数据集使用固定评测协议，而不是动态生成缺失掩码。
     ds = DVMDataset(cfg, cfg["evaluation"]["split"], evaluation=True)
     dm = DVMDataModule(cfg)
     loader = dm.loader(ds)
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     start = time.perf_counter()
+
     if a.baseline:
+        # 基线统计严格来自 train split，避免将评测集分布泄漏到基线预测中。
         train, obs, _ = read_split(cfg["data"]["root"], "train")
         row = [
             np.bincount(train[obs[:, j], j].astype(int), minlength=k).argmax()
             for j, k in enumerate(meta["cardinalities"])
         ]
         row += [float(train[obs[:, j], j].mean()) for j in range(nc, train.shape[1])]
+
+        # 常数基线对所有评测样本输出相同的字段级预测。
         pred = np.tile(row, (len(ds), 1))
         params = 0
     else:
         if not a.checkpoint:
             p.error("--checkpoint or --baseline is required")
+
         model = load_model(a.checkpoint, cfg, meta).to(device).eval()
         params = sum(p.numel() for p in model.parameters())
         predictions = []
+
         with torch.no_grad():
             for b in loader:
                 cat, num = model(
                     b["image"].to(device), b["input"].to(device), b["missing"].to(device)
                 )
+
+                # 全局分类头将所有类别拼接在同一维度，需要通过 offsets 映射回字段内类别索引。
                 offsets = np.cumsum([0] + meta["cardinalities"][:-1])
                 if cfg["evaluation"]["categorical_decoding"] == "global":
                     catpred = cat.argmax(-1) - torch.as_tensor(offsets, device=device)
                 else:
+                     # 字段独立分类头直接在各字段对应的类别区间内取最大概率。
                     catpred = torch.stack(
                         [
                             cat[:, j, off : off + k].argmax(-1)
@@ -108,8 +129,11 @@ def main():
                         ],
                         1,
                     )
+
+                # 拼接类别与数值预测，并移回 CPU，避免长期占用 GPU 内存。    
                 predictions.append(torch.cat([catpred, num.squeeze(-1)], 1).cpu().numpy())
         pred = np.concatenate(predictions)
+
     result = metrics(pred, ds.x, ds.fixed_mask, meta)
     result.update(
         protocol=meta["protocol"],
@@ -122,8 +146,10 @@ def main():
         device=str(device),
         status="measured on provided dataset; consult protocol",
     )
+
     path = Path(cfg["evaluation"]["output"])
     path.parent.mkdir(parents=True, exist_ok=True)
+    
     path.write_text(json.dumps(result, indent=2, allow_nan=False))
     np.savez_compressed(
         path.with_suffix(".npz"),
