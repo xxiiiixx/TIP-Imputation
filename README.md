@@ -4,6 +4,8 @@
 
 官方来源：[siyi-wind/TIP](https://github.com/siyi-wind/TIP/tree/87c19085843314262ccc077a86ebb3368d903727)。逐项差异、原因和优缺点见 [TIP_differences.md](TIP_differences.md)；保留的候选方法见 [METHOD.md](METHOD.md)。
 
+预训练已完成时，请直接阅读 [预训练后实验手册（EXPERIMENTS.md）](EXPERIMENTS.md)：先测预训练 TIP 的填补能力，再公平比较 TIP-MTR 与 FUG。实验路径集中在 `configs/dvm.yaml` 的 `experiments` 区块；本文下方保留通用接口示例。
+
 ## 文件与阅读顺序
 
 | 文件 | 内容 |
@@ -198,3 +200,4 @@ MAR 要求 anchor 始终可见，默认字段 4=Wheelbase；真实数据不满�
 本项目位于独立仓库 `xxiiiixx/TIP-Imputation`；安装、Notebook 与训练命令均从仓库根目录执行。
 
 每项修改使用独立分支和 PR，记录修改动机、实际验证及未运行项。真实 DVM 的阶段计数和指标需实际运行后记录；数据、权重、环境与运行产物留在本地，已由本目录 `.gitignore` 排除。
+
