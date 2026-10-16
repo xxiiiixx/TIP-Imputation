@@ -109,9 +109,9 @@ evaluation:
   categorical_decoding: global      # global | legal；须报告解码策略
   output: /backup01/caiwang/DVM/runs/evaluation_single  # 独占目录，不再是 JSON 文件名
 
-# 五组实验：程序直接读取，无需终端变量或路径参数。
+# 原五组实验及新增 FUG 冻结组：程序直接读取，无需终端路径参数。
 # --experiment 仅选择组别；所有路径只需修改这里。已有输出目录会报错。
-# 三个训练组自动评测其 output/checkpoints/best.ckpt。
+# 四个训练组自动评测其 output/checkpoints/best.ckpt。
 experiments:
   pretrained_checkpoint: /backup01/caiwang/DVM/runs/tip_complete_v3/checkpoints/best.ckpt
   fug_shuffle_probability: 0.0     # 首次比较关闭错配增强，与前一版主实验一致
@@ -128,5 +128,10 @@ experiments:
   fug:
     output: /backup01/caiwang/DVM/runs/postpretrain_v2/fug
     evaluation_output: /backup01/caiwang/DVM/runs/postpretrain_v2/evaluation/val/fug
+  fug_frozen:
+    freeze_pretrained: true        # 固定整个 TIP，包含原多模态重建头；仅训练 tab_head/gate
+    output: /backup01/caiwang/DVM/runs/postpretrain_v2/fug_frozen
+    evaluation_output: /backup01/caiwang/DVM/runs/postpretrain_v2/evaluation/val/fug_frozen
+
 
 

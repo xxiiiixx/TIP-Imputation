@@ -5,7 +5,7 @@ from models.tip import TIP, TabularOnly
 from models.imputer import UtilityGatedTIP
 
 
-EXPERIMENTS = ("mean", "tip_direct", "tip_full", "tip_frozen", "fug")
+EXPERIMENTS = ("mean", "tip_direct", "tip_full", "tip_frozen", "fug", "fug_frozen")
 
 
 def read_config(path, overrides=(), experiment=None):
@@ -26,18 +26,22 @@ def read_config(path, overrides=(), experiment=None):
         plan = cfg["experiments"]
         run = plan[experiment]
         cfg["stage"] = "impute"
-        cfg["method"] = "gated" if experiment == "fug" else "tip"
+        cfg["method"] = "gated" if experiment in ("fug", "fug_frozen") else "tip"
         cfg["freeze_backbone"] = experiment == "tip_frozen"
         cfg["init_checkpoint"] = None if cfg["resume"] else plan["pretrained_checkpoint"]
         ev = cfg["evaluation"]
         ev["output"] = run["evaluation_output"]
         ev["baseline"] = "mean_mode" if experiment == "mean" else None
         ev["checkpoint"] = None if experiment == "mean" else plan["pretrained_checkpoint"]
-        if experiment in ("tip_full", "tip_frozen", "fug"):
+        if experiment in ("tip_full", "tip_frozen", "fug", "fug_frozen"):
             cfg["output"] = run["output"]
             ev["checkpoint"] = str(Path(run["output"]) / "checkpoints" / "best.ckpt")
-        if experiment == "fug":
+        if experiment in ("fug", "fug_frozen"):
             cfg["gate"]["shuffle_probability"] = plan["fug_shuffle_probability"]
+        if experiment == "fug_frozen":
+            # FUG 独立开关；不复用或修改 TIP 的 freeze_backbone。
+            cfg["gate"]["freeze_pretrained"] = run["freeze_pretrained"]
+            assert cfg["gate"]["freeze_pretrained"] is True
     # 填补适配拥有独立超参；旧的预训练 optim/trainer 不决定后训练行为。
     if cfg["stage"] == "impute":
         cfg["optim"] = copy.deepcopy(cfg["adaptation"]["optim"])
@@ -99,4 +103,5 @@ def load_model(checkpoint, cfg, meta):
     model = make_model(spec, meta)
     model.load_state_dict(c["state_dict"], strict=True)
     return model
+
 

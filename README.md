@@ -4,7 +4,7 @@
 
 官方来源：[siyi-wind/TIP](https://github.com/siyi-wind/TIP/tree/87c19085843314262ccc077a86ebb3368d903727)。逐项差异、原因和优缺点见 [TIP_differences.md](TIP_differences.md)；保留的候选方法见 [METHOD.md](METHOD.md)。
 
-预训练已完成时，请直接阅读 [五组填补实验手册（EXPERIMENTS.md）](EXPERIMENTS.md)：mean、TIP 直接填补、全部微调、冻结主干及 FUG。路径由程序直接读取 YAML，后训练参数集中在 `adaptation`，不需要终端路径变量。
+预训练已完成时，请直接阅读 [六组填补实验手册（EXPERIMENTS.md）](EXPERIMENTS.md)：原五组 mean、TIP 直接填补、全部微调、冻结主干及 FUG，并新增固定整个 TIP 的 `fug_frozen`。路径由程序直接读取 YAML，后训练参数集中在 `adaptation`，不需要终端路径变量。
 
 ## 文件与阅读顺序
 
@@ -108,24 +108,27 @@ python tools/inspect_data.py --config configs/dvm.yaml --set data.root=datasets/
 # 仅在需要新的 TIP 预训练时执行；先在 YAML 设置不存在的 output。
 python train.py --config configs/dvm.yaml
 
-# 五组实验中的两组不训练。
+# 六组实验中的两组不训练。
 python evaluate.py --config configs/dvm.yaml --experiment mean
 python evaluate.py --config configs/dvm.yaml --experiment tip_direct
 
-# 三组适配都从 experiments.pretrained_checkpoint 开始。
+# 四组适配都从 experiments.pretrained_checkpoint 开始。
 python train.py --config configs/dvm.yaml --experiment tip_full
 python evaluate.py --config configs/dvm.yaml --experiment tip_full
 python train.py --config configs/dvm.yaml --experiment tip_frozen
 python evaluate.py --config configs/dvm.yaml --experiment tip_frozen
 python train.py --config configs/dvm.yaml --experiment fug
 python evaluate.py --config configs/dvm.yaml --experiment fug
+# 新组：固定整个 TIP（含多模态重建头），只训练表格专家头和门控。
+python train.py --config configs/dvm.yaml --experiment fug_frozen
+python evaluate.py --config configs/dvm.yaml --experiment fug_frozen
 ```
 
 后训练使用独立的 `adaptation`：默认 Adam lr=1e-4、weight_decay=0、固定学习率且无 warmup、最多 100 轮、val/mtr 早停 patience=10。学习率/优化器设置参考官方 DVM 分类下游的实际代码；MTR 适配与 100 轮预算是本项目协议。源码依据与差异见 [实验手册](EXPERIMENTS.md#3-独立后训练参数及官方依据)。填补阶段修改 adaptation，而非顶层预训练 optim。
 
-`tip_frozen` 冻结图像、表格及融合主干，只训练预训练已有的重建头；主干持续处于 eval 模式，BN 统计量也不更新。FUG 仍全量适配，本轮与 tip_full 比较，关闭图像错配增强。未新增算法模块。
+`tip_frozen` 冻结图像、表格及融合主干，只训练预训练已有的重建头；主干持续处于 eval 模式，BN 统计量也不更新。原 `fug` 仍全量适配，与 tip_full 比较，关闭图像错配增强。新增 `fug_frozen` 使用 FUG 子类内的独立冻结开关，固定整个 TIP（包括原多模态重建头），只训练 tab_head/gate；主要与 TIP 直接填补比较。TIP 代码及已有实验设置不变。未新增算法模块。
 
-`--experiment` 仅选择五组之一；每组的训练 output 和 evaluation_output 都从 YAML 读取。评测自动加载对应训练目录的 best.ckpt。独立评测其他权重时，不传 experiment，在 YAML 直接设置 evaluation.checkpoint 或 evaluation.baseline（二选一）及 evaluation.output。旧的评测 --checkpoint/--baseline 参数已移除；evaluation.output 现在是目录。
+`--experiment` 选择六组之一；每组的训练 output 和 evaluation_output 都从 YAML 读取。评测自动加载对应训练目录的 best.ckpt。独立评测其他权重时，不传 experiment，在 YAML 直接设置 evaluation.checkpoint 或 evaluation.baseline（二选一）及 evaluation.output。旧的评测 --checkpoint/--baseline 参数已移除；evaluation.output 现在是目录。
 
 **训练及评测输出目录已存在时直接报错，即使为空也不复用。** 父目录可以存在。不会覆盖旧结果、自动删除或添加编号；失败运行留下的目录同样受保护。单次训练内 best 的正常更新不受影响。
 
@@ -135,15 +138,15 @@ python evaluate.py --config configs/dvm.yaml --experiment fug
 
 ## 评价指标与输出
 
-默认在 val 上开发。最终冻结方案后，在 YAML 将 split 改为 test，并为五组指定全新的 evaluation_output，再运行五条评测命令；训练 output 保持不变，不重新训练。
+默认在 val 上开发。最终冻结方案后，在 YAML 将 split 改为 test，并为六组指定全新的 evaluation_output，再运行六条评测命令；训练 output 保持不变，不重新训练。
 
-指标仅在有真值且被人工遮盖的单元计算。类别逐字段 Accuracy/Macro-F1；数值逐字段原单位 MAE/RMSE，跨字段只平均标准化误差。global/合法区间 legal 解码必须统一，legal 不意味着新的独立分类头。当前仅安排 MCAR 的五组主比较，不展开 MAR/MNAR 或额外消融。
+指标仅在有真值且被人工遮盖的单元计算。类别逐字段 Accuracy/Macro-F1；数值逐字段原单位 MAE/RMSE，跨字段只平均标准化误差。global/合法区间 legal 解码必须统一，legal 不意味着新的独立分类头。当前仅安排 MCAR 的六组主比较，不展开 MAR/MNAR 或额外消融。
 
 训练保存 config/metadata、CSV 日志、best/last checkpoint 和 profile；profile 包括总参数、可训练参数、耗时、峰值显存及选模信息。每个独占评测目录保存 `config.yaml`、`metrics.json`、`predictions.npz`（预测、真值、Mask、样本 ID）。本轮不修改自然缺失导出与数据预处理工具；实验输出覆盖保护针对 train.py/evaluate.py。
 
 ## 验证与限制
 
-最新五组实验变更已在 CPU 合成数据上通过实际训练/评测检查：真实 ResNet50、缩小的 Transformer，三组适配各 2 轮、五组评测、冻结参数与 BN 不变、固定 LR、相同评测 Mask，以及拒绝复用输出目录。此检查不能替代默认规模 DVM 实验；以下保留历史验证范围。
+此前五组实验变更已在 CPU 合成数据上通过实际训练/评测检查：真实 ResNet50、缩小的 Transformer，三组适配各 2 轮、五组评测、冻结参数与 BN 不变、固定 LR、相同评测 Mask，以及拒绝复用输出目录。此检查不能替代默认规模 DVM 实验；以下保留历史验证范围。
 
 上一轮完成核心数值对照、前向/反向、数据处理检查、合成原始 CSV/JPG 的 Notebook 逐单元执行及与 CLI 输出一致性检查、Lightning 短训练、填补评测和导出。Notebook 代码在同一 IPython 会话依次执行；当前环境不允许启动 Jupyter TCP 内核，未验证浏览器交互界面。按要求不交付测试代码与详细报告。
 
@@ -158,5 +161,6 @@ python evaluate.py --config configs/dvm.yaml --experiment fug
 本项目位于独立仓库 `xxiiiixx/TIP-Imputation`；安装、Notebook 与训练命令均从仓库根目录执行。
 
 模型/训练代码修改使用独立分支和 PR；纯文档及配置说明可按授权直接提交 main。记录修改动机、实际验证及未运行项。真实 DVM 的阶段计数和指标需实际运行后记录；数据、权重、环境与运行产物留在本地，已由本目录 `.gitignore` 排除。
+
 
 

@@ -20,6 +20,23 @@ class UtilityGatedTIP(TIP):
             nn.Linear(cfg["gate"]["hidden"], 1),
         )
 
+        # 新组固定整个 TIP（含原多模态重建头），只训练表格专家和门控。
+        # 开关只属于 FUG；不改变父类 TIP 的冻结策略或已有 FUG 默认行为。
+        if cfg["gate"].get("freeze_pretrained", False):
+            self.requires_grad_(False)
+            self.tab_head.requires_grad_(True)
+            self.gate.requires_grad_(True)
+            self.train(self.training)
+
+    def train(self, mode=True):
+        """新冻结组保持 TIP 参数及 BN/Dropout 状态固定，两个新增模块跟随训练模式。"""
+        super().train(mode)
+        if self.cfg["gate"].get("freeze_pretrained", False):
+            for name, module in self.named_children():
+                if name not in ("tab_head", "gate"):
+                    module.eval()
+        return self
+
     def experts(self, image, values, missing):
         """图像和隐藏后的表格 → 两专家输出与门控 logits [B,C+N]。
 
@@ -83,3 +100,4 @@ class UtilityGatedTIP(TIP):
             + self.cfg["gate"]["utility_weight"] * gate_loss
         )
         return loss, {"mtr": rec, "expert": expert, "gate": gate_loss}
+

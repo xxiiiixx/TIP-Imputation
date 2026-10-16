@@ -1,6 +1,6 @@
-# 预训练 TIP 的五组填补实验
+# 预训练 TIP 的六组填补实验
 
-当前只做 mean、TIP 直接填补、TIP 全部微调、TIP 冻结主干、FUG。已完成的预训练 checkpoint 是共同起点，不需要重跑预训练。FUG 是候选方法，不能预先宣称有效或新颖。
+保留原五组 mean、TIP 直接填补、TIP 全部微调、TIP 冻结主干、FUG，新增 `fug_frozen`（固定整个 TIP 的 FUG）。已完成的预训练 checkpoint 是共同起点，不需要重跑预训练。FUG 是候选方法，不能预先宣称有效或新颖。
 
 ## 1. 实验目的和训练范围
 
@@ -11,10 +11,21 @@
 | `tip_full` | TIP 全部微调 | 主干与重建头，优化 MTR | 测整体适配是否有效 |
 | `tip_frozen` | TIP 冻结主干 | 只更新已有重建头，优化 MTR | 测固定表示上的适配能力 |
 | `fug` | FUG | 主干、两个专家头和门控 | 与全部微调组比较候选机制 |
+| `fug_frozen` | 固定 TIP 的 FUG | 仅新增表格专家头与门控 | 与 TIP 直接填补比较补充模块的作用 |
 
-冻结组保留预训练重建头，不随机重置。ResNet50、表格 Transformer、跨模态融合及未使用的预训练专用头均 `requires_grad=False`；每次 Lightning 调用 `train()` 后，它们仍保持 `eval()`，因此 BatchNorm 统计量和 Dropout 模式也固定。优化器只接收重建头参数。
+TIP 冻结组保留预训练重建头，不随机重置。ResNet50、表格 Transformer、跨模态融合及未使用的预训练专用头均 `requires_grad=False`；每次 Lightning 调用 `train()` 后，它们仍保持 `eval()`，因此 BatchNorm 统计量和 Dropout 模式也固定。优化器只接收重建头参数。
 
-FUG 沿用混合重建、专家辅助和效用监督，首次比较关闭错配增强。本轮 FUG 不冻结，主要与 `tip_full` 比较。三个训练组都使用同一个原始预训练 checkpoint，不能把全部微调后的权重作为另一个组的起点。
+FUG 沿用混合重建、专家辅助和效用监督，首次比较关闭错配增强。原 `fug` 仍不冻结，主要与 `tip_full` 比较。四个训练组都使用同一个原始预训练 checkpoint，不能把全部微调后的权重作为另一个组的起点。
+
+### 新增 FUG 冻结组的边界
+
+`fug_frozen` 固定整个预训练 TIP：ResNet50、表格编码器、跨模态融合、原多模态重建头及未使用的预训练专用头。上述模块参数不更新，始终保持 eval，BN 统计量和 Dropout 状态固定。**只训练新增的 tab_head 与 gate**。表格专家头仍从原重建头复制权重后独立更新，门控新初始化；起点是同一个原始 TIP checkpoint，不接着已训练的 FUG 继续训练。
+
+开关只注入该组的 `gate.freeze_pretrained`，不使用 TIP 的 `freeze_backbone`；TIP 源码、原有三个 TIP 实验、原 FUG 全量组的参数和路径都保持原样。
+
+FUG 损失公式、权重、学习率及图像错配设置保持不变。冻结多模态专家的辅助重建误差不产生梯度，但仍计入既有辅助损失平均；混合重建可训练表格专家和门控，效用监督可训练门控。不把冻结专家的常数损失误认为它仍在学习。选模继续监控最终混合输出的 val/mtr。
+
+主要比较 `fug_frozen ↔ tip_direct`，回答固定 TIP 后可训练补充模块是否有收益；`fug_frozen ↔ fug` 检查是否需要整体适配。TIP 冻结组仍保留原实验含义，但两者可训练部分不同，不能称为等参数量或仅门控不同的对照。
 
 ## 2. 所有路径只在配置中设置
 
@@ -27,12 +38,13 @@ FUG 沿用混合重建、专家辅助和效用监督，首次比较关闭错配�
 | `experiments.tip_full.output` | 全部微调的新训练目录 |
 | `experiments.tip_frozen.output` | 冻结主干的新训练目录 |
 | `experiments.fug.output` | FUG 的新训练目录 |
+| `experiments.fug_frozen.output` | 固定 TIP 的 FUG 新训练目录 |
 | 每组的 `evaluation_output` | 该组本次评测的独占目录 |
 | `adaptation.optim` | 后训练学习率、权重衰减、Adam 参数及调度 |
-| `adaptation.max_epochs`、`adaptation.early_stopping` | 三组共同的后训练上限及早停规则 |
-| `evaluation` | 五组共同的 split、Mask、解码与图像协议 |
+| `adaptation.max_epochs`、`adaptation.early_stopping` | 四组共同的后训练上限及早停规则 |
+| `evaluation` | 六组共同的 split、Mask、解码与图像协议 |
 
-三个训练组自动评测各自的 `output/checkpoints/best.ckpt`；直接填补读取共同预训练 checkpoint；mean 不加载权重。默认新目录使用 `postpretrain_v2`，实际路径需按服务器调整。配置不支持 `${...}` 路径插值。
+四个训练组自动评测各自的 `output/checkpoints/best.ckpt`；直接填补读取共同预训练 checkpoint；mean 不加载权重。默认新目录使用 `postpretrain_v2`，实际路径需按服务器调整。配置不支持 `${...}` 路径插值。
 
 **每次训练和评测均要求最终输出目录不存在，即使是空目录也拒绝复用。** 父目录可以存在。程序以 `mkdir(exist_ok=False)` 原子创建目录；已有目录、文件或同名链接触发 `FileExistsError`，在读数据或运行模型前结束，不删除、不覆盖、不自动改名。启动失败也可能留下新目录；检查后在 YAML 中换新路径，不要盲目重复运行。
 
@@ -68,7 +80,7 @@ adaptation:
     min_delta: 0.0001
 ```
 
-这是有源码依据的起点，不是已验证最优超参。固定 LR 从第一轮开始有效更新，不再有首轮零学习率 warmup。三组先统一这些设置，不给某一组单独调优。预训练三损失、学习率、warmup/cosine 和原早停默认值不变。
+这是有源码依据的起点，不是已验证最优超参。固定 LR 从第一轮开始有效更新，不再有首轮零学习率 warmup。四组先统一这些设置，不给某一组单独调优。预训练三损失、学习率、warmup/cosine 和原早停默认值不变。
 
 `stage=impute` 时，程序用 adaptation 生成实际运行的 optim、trainer.max_epochs、early_stopping，并将有效配置保存。修改后训练参数应编辑 adaptation，顶层 optim 仅用于预训练。非路径的 `--set` 仍支持，但适配键必须写成 `adaptation.optim.lr` 等。主动改为 `scheduler=warmup_cosine` 属于新的实验设置，需同步设置合法 warmup 并记录。
 
@@ -83,7 +95,7 @@ python evaluate.py --config configs/dvm.yaml --experiment tip_direct
 
 目的：判断预训练 TIP 在类别和数值字段上是否超过统计基线。只对有真值且被评测 Mask 遮盖的位置评分；输入中这些位置被隐藏，真值只用于监督和评分。每次评测保存的 sample_ids 和 mask 应一致。
 
-## 5. 三组分别训练和评测
+## 5. 四组分别训练和评测
 
 ```bash
 python train.py --config configs/dvm.yaml --experiment tip_full
@@ -94,13 +106,16 @@ python evaluate.py --config configs/dvm.yaml --experiment tip_frozen
 
 python train.py --config configs/dvm.yaml --experiment fug
 python evaluate.py --config configs/dvm.yaml --experiment fug
+
+python train.py --config configs/dvm.yaml --experiment fug_frozen
+python evaluate.py --config configs/dvm.yaml --experiment fug_frozen
 ```
 
-三组都热启动共同权重、重新建立优化器；数据、种子、训练 Mask、学习率、最大轮数和选模规则一致。FUG 参数和计算量增加，相同 epoch 不等于相同计算预算。TIP 中未使用的 ITC/ITM 专用头不获得对应目标的更新。
+四组都热启动共同权重、重新建立优化器；数据、种子、训练 Mask、学习率、最大轮数和选模规则一致。FUG 参数和计算量增加，相同 epoch 不等于相同计算预算。TIP 中未使用的 ITC/ITM 专用头不获得对应目标的更新。
 
 100 是上限。每轮验证一次时，连续 10 次没有超过 1e-4 的有效改善触发早停。best 保存最低 val/mtr，即使改善小于 min_delta 也可能更新；评测加载 best，不加载 last。一次运行内更新 best 是正常 checkpoint 管理；禁止覆盖的是启动另一实验时复用旧目录。
 
-## 6. 填写五行结果
+## 6. 填写六行结果
 
 | 模型 | 类别 Accuracy ↑ | 类别 Macro-F1 ↑ | 标准化 MAE ↓ | 标准化 RMSE ↓ |
 |---|---|---|---|---|
@@ -109,25 +124,29 @@ python evaluate.py --config configs/dvm.yaml --experiment fug
 | TIP 全部微调 | 待运行 | 待运行 | 待运行 | 待运行 |
 | TIP 冻结主干 | 待运行 | 待运行 | 待运行 | 待运行 |
 | FUG | 待运行 | 待运行 | 待运行 | 待运行 |
+| FUG 固定整个 TIP | 待运行 | 待运行 | 待运行 | 待运行 |
 
 汇总值来自 metrics.json 的 `categorical_macro_over_fields` 和 `numerical_macro_standardized`。同时报告每字段类别指标及数值原单位 MAE/RMSE，尤其检查四个尺寸字段。不把价格与长度等不同量纲直接平均，不把类别和数值加成未经定义的总分。
 
-冻结组优于直接填补，支持固定表示的头部适配有用；全部微调优于冻结组，支持调整表示有用。相反结果可能与过拟合或优化设置有关，不能单凭一次比较确定原因。FUG 应超过全部微调组，才支持继续研究其机制；只超过直接填补不能排除额外训练的作用。
+冻结组优于直接填补，支持固定表示的头部适配有用；全部微调优于冻结组，支持调整表示有用。相反结果可能与过拟合或优化设置有关，不能单凭一次比较确定原因。FUG 全量版应超过 TIP 全部微调组，才支持继续研究其机制；只超过直接填补不能排除额外训练的作用。
 
 训练验证按行固定 Mask 数量，独立 MCAR 评测按全部已观测单元抽样；val/mtr 与最终填补 MAE/RMSE 不能直接比较。模型间必须统一解码、Mask 和 split。
 
 ## 7. 输出、续训和最终测试
 
-训练输出：`config.yaml`、`metadata.json`、`metrics/version_*/metrics.csv`、`checkpoints/best.ckpt`、`checkpoints/last.ckpt` 和正常结束后的 `profile.json`。profile 的 `trainable_parameters` 可确认冻结组只训练重建头；总参数仍包含冻结模块。
+训练输出：`config.yaml`、`metadata.json`、`metrics/version_*/metrics.csv`、`checkpoints/best.ckpt`、`checkpoints/last.ckpt` 和正常结束后的 `profile.json`。profile 的 `trainable_parameters` 可确认 TIP 冻结组只训练重建头，FUG 冻结组只训练 tab_head/gate；总参数仍包含冻结模块。
 
 评测输出：`config.yaml`、`metrics.json`、`predictions.npz`，后者保存预测、真值、Mask、样本 ID。NPZ 真值不得作为推理输入。评测 seconds 是脚本测量的整段耗时，不是严格 GPU 内核延迟。
 
 续训时在 YAML 设置 resume 为可信的 last checkpoint，把该实验 output 改为新目录，再使用相同实验命令。命名实验会在设置 resume 后关闭 init_checkpoint。冻结策略、优化器、调度、训练上限和早停配置必须保持一致。新目录的 checkpoint 只管理恢复后的运行，不会自动复制旧 best；保留旧权重和日志，不把新目录文件名误当作全历史最佳。旧预训练权重仍可推理/热启动；旧 warmup/cosine 适配运行不能直接按新的固定 LR 配置恢复。
 
-在 val 上固定方案后，将 evaluation.split 改为 test，把五个 evaluation_output 改成新的测试目录，再运行五条评测命令。三个训练 output 保持原样才能找到相应 best，此时不要重新运行训练命令。多种子或再次运行需要新的配置输出目录。
+在 val 上固定方案后，将 evaluation.split 改为 test，把六个 evaluation_output 改成新的测试目录，再运行六条评测命令。四个训练 output 保持原样才能找到相应 best，此时不要重新运行训练命令。多种子或再次运行需要新的配置输出目录。
 
-本轮只安排这五组，不额外展开消融。DVM 完整样本上的人工缺失收益不等于自然缺失性能；单种子、单数据集也不足以证明广泛泛化或论文创新。
+本轮只安排这六组，不额外展开消融。DVM 完整样本上的人工缺失收益不等于自然缺失性能；单种子、单数据集也不足以证明广泛泛化或论文创新。
 
 ## 8. 验证状态
 
-本次已在 CPU 合成数据上实际验证：真实 ResNet50、缩小的 Transformer（dim=16、各 1 层），三个适配组各训练 2 轮，五组评测均完成；冻结组只有重建头更新，主干参数与 BN buffer 不变，优化器参数集合正确，五组 Mask/样本 ID 一致。重复训练/评测目录均报错，旧结果内容不变。Python 语法和配置解析通过。该检查不是默认规模性能实验，也不是实际预训练复现；真实 DVM、用户权重与 GPU 未在本地验证，不填写真实实验分数。临时测试脚本不进入项目。
+此前五组已在 CPU 合成数据上实际验证：真实 ResNet50、缩小的 Transformer（dim=16、各 1 层），三个适配组各训练 2 轮，五组评测均完成；冻结组只有重建头更新，主干参数与 BN buffer 不变，优化器参数集合正确，五组 Mask/样本 ID 一致。重复训练/评测目录均报错，旧结果内容不变。Python 语法和配置解析通过。该检查不是默认规模性能实验，也不是实际预训练复现；真实 DVM、用户权重与 GPU 未在本地验证，不填写真实实验分数。临时测试脚本不进入项目。
+
+新增组已通过 CPU 合成检查（真实 ResNet50、dim=16/各 1 层 Transformer）：两轮 Lightning 训练、保存/加载和评测成功。逐张量确认全部 TIP 权重（含原多模态重建头）和 BN 状态未变；独立反向检查确认只有 tab_head/gate 更新，固定专家预测不变。原有五组有效配置逐项一致，原 FUG 全量版的状态、训练模式及损失数值一致。与 TIP 直接评测的 Mask/样本 ID 一致。临时测试不提交，不把合成检查当作 DVM 性能证据。
+
