@@ -150,3 +150,28 @@ python evaluate.py --config configs/dvm.yaml --experiment fug_frozen
 
 新增组已通过 CPU 合成检查（真实 ResNet50、dim=16/各 1 层 Transformer）：两轮 Lightning 训练、保存/加载和评测成功。逐张量确认全部 TIP 权重（含原多模态重建头）和 BN 状态未变；独立反向检查确认只有 tab_head/gate 更新，固定专家预测不变。原有五组有效配置逐项一致，原 FUG 全量版的状态、训练模式及损失数值一致。与 TIP 直接评测的 Mask/样本 ID 一致。临时测试不提交，不把合成检查当作 DVM 性能证据。
 
+## 9. 不重新训练：FUG 分支诊断
+
+当 FUG 冻结版劣于 TIP 直接填补时，先运行只读诊断，不修改 TIP、门控或训练损失。
+
+只在 YAML 设置 `diagnostics.output` 为不存在的新目录。权重复用 `experiments.pretrained_checkpoint` 和 `experiments.fug_frozen.output/checkpoints/best.ckpt`，评测协议复用 evaluation。没有新的命令行路径参数：
+
+```bash
+python diagnose_fug.py --config configs/dvm.yaml
+```
+
+脚本读取 checkpoint 中真实保存的冻结配置，不把当前 YAML 的冻结开关当成训练事实。比较所有原 TIP 参数及 BN buffer，并在同一批输入、同一评测 Mask 下比较 TIP-direct 与 FUG 内部多模态专家的预测。四路输出分别为 tip_direct、tabular、multimodal、mixture；全部使用现有评测指标与解码规则，不训练或修改权重。
+
+输出目录保存：
+- `diagnostics.json`：一致性检查、四路逐字段/汇总指标、门控统计和协议。
+- `gate_by_field.csv`：逐字段多模态权重均值/分位数、表格专家更优比例、两种专家更优情形下的平均权重、混合相对多模态专家的误差变化。
+- `predictions.npz`：四路预测、实际多模态权重、原 sigmoid 权重、逐单元误差、真值、Mask 与样本 ID。
+- `config.yaml`：本次调用配置。
+
+`fixed_tip_verified=true` 要求 checkpoint 的 freeze_pretrained 为真、全部 TIP 状态精确一致、两类预测在配置容差内一致。否则先检查 changed_tip_tensors、权重来源及冻结配置；脚本仍输出诊断结果，不把不一致的运行误判成门控失败。
+
+门控权重越大表示越依赖多模态专家。专家优劣按当前训练误差判定：类别全局 NLL、数值标准化平方误差；它不是类别 Accuracy 或数值 MAE。仅在评测 Mask 上统计；没有相应样本的条件均值为 null/CSV 空值。真值只用于离线诊断，不参与门控预测。若 checkpoint 使用 fixed_weight，统计实际固定权重，同时保存原 sigmoid 权重供核对。
+
+不在外部 YAML 修改 gate.fixed_weight 来模拟专家输出：模型按 checkpoint 恢复，这不一定改变推理设置。诊断入口显式读取各分支。已有诊断目录会报错，需在 YAML 换新路径，不覆盖已有评测或训练产物。
+
+该入口需要同时载入 TIP 和 FUG，显存比单模型评测略高；显存不足时仅在 YAML 降低 data.batch_size，并记录该配置。

@@ -133,5 +133,8 @@ experiments:
     output: /backup01/caiwang/DVM/runs/postpretrain_v2/fug_frozen
     evaluation_output: /backup01/caiwang/DVM/runs/postpretrain_v2/evaluation/val/fug_frozen
 
-
-
+# 只读 FUG 分支诊断：复用上方 fug_frozen 的 best.ckpt 与共同预训练 checkpoint。
+diagnostics:
+  output: /backup01/caiwang/DVM/runs/postpretrain_v2/diagnostics/val/fug_frozen
+  atol: 1.0e-6
+  rtol: 1.0e-5
