@@ -1,10 +1,10 @@
 # TIP-Imputation
 
-基于官方 TIP 的 DVM 图像辅助表格填补项目。沿用上一轮技术路线：**ResNet50 + 表格 Transformer + 跨模态融合 + ITC/ITM/MTR 预训练**，随后独立执行数值/类别填补适配。模型与优化超参不变，不含 Hydra、WandB、其他数据集或下游分类任务。
+基于官方 TIP 的 DVM 图像辅助表格填补项目。沿用上一轮技术路线：**ResNet50 + 表格 Transformer + 跨模态融合 + ITC/ITM/MTR 预训练**，随后独立执行数值/类别填补适配。预训练模型与优化超参保持原样，填补适配使用独立配置；不含 Hydra、WandB、其他数据集或下游分类任务。
 
 官方来源：[siyi-wind/TIP](https://github.com/siyi-wind/TIP/tree/87c19085843314262ccc077a86ebb3368d903727)。逐项差异、原因和优缺点见 [TIP_differences.md](TIP_differences.md)；保留的候选方法见 [METHOD.md](METHOD.md)。
 
-预训练已完成时，请直接阅读 [预训练后实验手册（EXPERIMENTS.md）](EXPERIMENTS.md)：先测预训练 TIP 的填补能力，再公平比较 TIP-MTR 与 FUG。实验路径集中在 `configs/dvm.yaml` 的 `experiments` 区块；本文下方保留通用接口示例。
+预训练已完成时，请直接阅读 [五组填补实验手册（EXPERIMENTS.md）](EXPERIMENTS.md)：mean、TIP 直接填补、全部微调、冻结主干及 FUG。路径由程序直接读取 YAML，后训练参数集中在 `adaptation`，不需要终端路径变量。
 
 ## 文件与阅读顺序
 
@@ -102,90 +102,48 @@ python tools/inspect_data.py --config configs/dvm.yaml --set data.root=datasets/
 
 ## 训练与评测
 
-所有超参仍集中在一个 YAML，`--set` 只覆盖已有键。默认 batch=256、最多 500 epoch、dim=512、表格/融合各 4 层；ResNet50 **随机初始化、全部可训练**。
+只在 `configs/dvm.yaml` 设置路径。预训练仍使用顶层 optim/trainer/early_stopping：Adam 3e-4、warmup/cosine、最多 500 轮。已有预训练权重不必重训。
 
 ```bash
-# TIP 三损失预训练；当前默认按 val/mtr 选模并早停
+# 仅在需要新的 TIP 预训练时执行；先在 YAML 设置不存在的 output。
 python train.py --config configs/dvm.yaml
-# 填补研究使用验证重建损失最低的 best.ckpt
-python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip_complete_v3/checkpoints/best.ckpt --set evaluation.output=runs/tip_direct.json
-# 相同预训练基础上的 MTR 填补适配
-python train.py --config configs/dvm.yaml --set stage=impute output=runs/tip_mtr init_checkpoint=runs/tip_complete_v3/checkpoints/best.ckpt trainer.max_epochs=100
-python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip_mtr/checkpoints/best.ckpt --set evaluation.output=runs/tip_mtr.json
-# 训练集均值/众数对照
-python evaluate.py --config configs/dvm.yaml --baseline mean_mode --set evaluation.output=runs/mean_mode.json
+
+# 五组实验中的两组不训练。
+python evaluate.py --config configs/dvm.yaml --experiment mean
+python evaluate.py --config configs/dvm.yaml --experiment tip_direct
+
+# 三组适配都从 experiments.pretrained_checkpoint 开始。
+python train.py --config configs/dvm.yaml --experiment tip_full
+python evaluate.py --config configs/dvm.yaml --experiment tip_full
+python train.py --config configs/dvm.yaml --experiment tip_frozen
+python evaluate.py --config configs/dvm.yaml --experiment tip_frozen
+python train.py --config configs/dvm.yaml --experiment fug
+python evaluate.py --config configs/dvm.yaml --experiment fug
 ```
 
-训练保存 `last.ckpt` 以及验证指标最低的 `best.ckpt`。默认以 **`val/mtr`** 同时控制选模和早停，500 是训练上限，不要求一定跑满；关闭早停才执行固定轮数。
+后训练使用独立的 `adaptation`：默认 Adam lr=1e-4、weight_decay=0、固定学习率且无 warmup、最多 100 轮、val/mtr 早停 patience=10。学习率/优化器设置参考官方 DVM 分类下游的实际代码；MTR 适配与 100 轮预算是本项目协议。源码依据与差异见 [实验手册](EXPERIMENTS.md#3-独立后训练参数及官方依据)。填补阶段修改 adaptation，而非顶层预训练 optim。
 
-```yaml
-early_stopping:
-  enabled: true
-  monitor: val/mtr
-  patience: 50
-  min_delta: 0.0001
-```
+`tip_frozen` 冻结图像、表格及融合主干，只训练预训练已有的重建头；主干持续处于 eval 模式，BN 统计量也不更新。FUG 仍全量适配，本轮与 tip_full 比较，关闭图像错配增强。未新增算法模块。
 
-- `val/mtr` 是已有的重建损失：人工遮盖位置上的类别负对数概率与标准化数值 MSE 分别平均，再取两者均值；沿用按 batch 大小加权的 epoch 日志。它不是原单位 RMSE，也不是全部验证单元的重新归约。
-- `val/loss` 在预训练时是 `(ITC+ITM+MTR)/3`；门控适配时还含专家/门控辅助项。用 `val/mtr` 选模更直接对应填补，但训练仍保留原损失，ITC/ITM 继续记录。
-- 验证按 `val_seed+行号` 固定 mask，图像只 resize。早停在完整验证结束后检查；默认每轮验证一次，连续 50 次没有超过 `1e-4` 的绝对下降才停止。patience 统计验证次数，不是梯度步；调整验证频率后不能再直接等同轮数。NaN/inf 会触发非有限值停止，需要排查数值问题。
-- `patience=50`、`min_delta=1e-4` 是保守起点，未依据真实训练曲线调优。`best.ckpt` 按严格最低值保存，不要求超过 min_delta；因此微小改善可能更新 best，却不重置早停计数。
-- 停止后不会自动把内存模型或 `last.ckpt` 回退到 best。评测和后续适配明确加载 `best.ckpt`；`last.ckpt` 用于恢复训练。关闭文件名自动加版本号，当前 run 的最佳模型始终写入 `best.ckpt`。**新实验使用新的 output，避免覆盖既有 run。**
-- cosine 调度的终点仍为 500，不会因早停自动压缩。因此早停可能在后期较低学习率阶段之前结束；若曲线仅暂时平台，应延长耐心值或用关闭早停的对照检验。同一实验组统一 mask、选模和早停规则，测试集不参与选择。
+`--experiment` 仅选择五组之一；每组的训练 output 和 evaluation_output 都从 YAML 读取。评测自动加载对应训练目录的 best.ckpt。独立评测其他权重时，不传 experiment，在 YAML 直接设置 evaluation.checkpoint 或 evaluation.baseline（二选一）及 evaluation.output。旧的评测 --checkpoint/--baseline 参数已移除；evaluation.output 现在是目录。
 
-```bash
-# 已有训练目录时，为这次 val/mtr 早停实验新建输出目录
-python train.py --config configs/dvm.yaml --set output=runs/tip_mtr_earlystop
-python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip_mtr_earlystop/checkpoints/best.ckpt --set evaluation.output=runs/tip_mtr_earlystop/test.json
-# 固定 500 轮对照：最后一轮权重用于比较，不能称为早停结果
-python train.py --config configs/dvm.yaml --set early_stopping.enabled=false early_stopping.monitor=val/loss output=runs/tip_fixed500
-python evaluate.py --config configs/dvm.yaml --checkpoint runs/tip_fixed500/checkpoints/last.ckpt --set evaluation.output=runs/tip_fixed500/test.json
-```
+**训练及评测输出目录已存在时直接报错，即使为空也不复用。** 父目录可以存在。不会覆盖旧结果、自动删除或添加编号；失败运行留下的目录同样受保护。单次训练内 best 的正常更新不受影响。
 
-**早停 / best 选模偏离官方固定预算、最后 epoch 协议**。固定 500 轮也不撤销 raw v3 与官方数据预处理的差异。模型结构和三项预训练损失均不因早停改变。
+所有训练保持按 val/mtr 选模；最低值保存 best，早停 min_delta 决定是否重置等待计数，两者不同。评测 best，last 仅供续训。预训练仍保留原来的 patience=50；适配独立采用 patience=10。默认每轮验证一次，patience 按验证次数计算。val/mtr 是类别与数值重建误差的混合损失，不是原单位 RMSE。
 
+续训只在 YAML 填写 resume，并使用新的输出目录，禁止复用旧目录。命名实验会自动关闭 init_checkpoint；非命名训练需自行确保二者不同时设置。优化器、冻结范围、训练上限及早停设置须与 checkpoint 一致；旧适配的 warmup/cosine 不能直接恢复成新固定 LR。新目录不会自动复制旧 best，应保留此前权重与选模记录。
 
-```bash
-# 从同一配置恢复完整训练状态；max_epochs 仍是原来的总 epoch 数
-python train.py --config configs/dvm.yaml --set resume=runs/tip_complete_v3/checkpoints/last.ckpt
-# 已有官方权重的严格参数名转换；仅用于推理或热启动，不用于 resume
-python tools/import_checkpoint.py --config configs/dvm.yaml --input checkpoints/official_tip.ckpt --output checkpoints/converted_tip.ckpt --set data.root=datasets/dvm_official
-```
+## 评价指标与输出
 
-`init_checkpoint` 只读参数并重新建立优化器；`resume` 恢复完整训练状态，二者不要同时配置。 新版 checkpoint 续训要求早停配置一致，并恢复其 best_score/wait_count；使用相同 output 可保留完整选模记录。旧版没有早停状态时，可以从 last 继续，计数从恢复后的验证开始；默认监控从 val/loss 改为 val/mtr 时，best 也只覆盖恢复后的验证，不能冒称整个历史最佳。为旧版迁移使用新 output 并单独标记该实验，不改变 max_epochs。官方 checkpoint 的真实文件尚未提供，映射仅通过合成验证。
+默认在 val 上开发。最终冻结方案后，在 YAML 将 split 改为 test，并为五组指定全新的 evaluation_output，再运行五条评测命令；训练 output 保持不变，不重新训练。
 
-## 保留的候选方法与消融
+指标仅在有真值且被人工遮盖的单元计算。类别逐字段 Accuracy/Macro-F1；数值逐字段原单位 MAE/RMSE，跨字段只平均标准化误差。global/合法区间 legal 解码必须统一，legal 不意味着新的独立分类头。当前仅安排 MCAR 的五组主比较，不展开 MAR/MNAR 或额外消融。
 
-```bash
-# FUG 候选原型，参数与上一轮一致
-python train.py --config configs/dvm.yaml --set stage=impute method=gated output=runs/fug init_checkpoint=runs/tip_complete_v3/checkpoints/best.ckpt trainer.max_epochs=100
-python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.output=runs/fug.json
-# 去图像适配：模型 forward 不读取图像
-python train.py --config configs/dvm.yaml --set stage=impute method=tabular output=runs/tabular init_checkpoint=runs/tip_complete_v3/checkpoints/best.ckpt trainer.max_epochs=100
-# 无效用监督；同时关闭错配，隔离门控监督的作用
-python train.py --config configs/dvm.yaml --set stage=impute method=gated gate.utility_weight=0 gate.shuffle_probability=0 output=runs/no_utility init_checkpoint=runs/tip_complete_v3/checkpoints/best.ckpt trainer.max_epochs=100
-```
-
-其他既有消融键：`gate.expert_weight=0` 移除专家辅助监督；`gate.fixed_weight=0.5 gate.utility_weight=0` 固定等权；`gate.shuffle_probability=0` 关闭训练图像错配。改变训练参数需训练独立 run；evaluate 从 checkpoint 恢复模型配置，不能通过改 YAML 冒充重新训练。
-
-## 评价指标与导出
-
-```bash
-python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.mask_rate=0.3 evaluation.output=runs/mcar30.json
-python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.mechanism=mar evaluation.mask_rate=0.3 evaluation.output=runs/mar.json
-python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.mechanism=mnar evaluation.mask_rate=0.3 evaluation.output=runs/mnar.json
-python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.mechanism=column 'evaluation.fields=[0,1]' evaluation.output=runs/column.json
-python evaluate.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --set evaluation.image=shuffle evaluation.output=runs/shuffle.json
-python impute.py --config configs/dvm.yaml --checkpoint runs/fug/checkpoints/best.ckpt --output runs/filled.csv
-```
-
-指标仅在有真值且被人工遮盖的单元上计算。类别逐字段 Accuracy/Macro-F1；数值逐字段 MAE/RMSE，跨字段只平均标准化误差。默认类别 global 解码保留官方输出空间，`evaluation.categorical_decoding=legal` 限定字段类别；不能用不同策略比较方法。自然缺失 CSV 固定 legal 解码，不覆盖 prepared 数据中 observed=True 的单元。
-
-MAR 要求 anchor 始终可见，默认字段 4=Wheelbase；真实数据不满足时需指定可用条件字段并报告。MNAR 只是模拟器按字段自身值生成 mask，模型不能读取隐藏真值；类别 ID 的顺序没有天然数值意义。缺失比例、种子与机制必须随结果报告，同一个评测 mask 用于所有方法。
-
-运行输出：配置/metadata、CSV 指标、best/last checkpoint、耗时及参数量摘要；profile.json 另记录 monitor、best_score、epochs_completed 和 early_stopped；评测 JSON+NPZ（预测、真值、mask、ID）；填补 CSV+filled_mask.npy。NPZ 内真值只作离线评分，不得重新作为推理输入。
+训练保存 config/metadata、CSV 日志、best/last checkpoint 和 profile；profile 包括总参数、可训练参数、耗时、峰值显存及选模信息。每个独占评测目录保存 `config.yaml`、`metrics.json`、`predictions.npz`（预测、真值、Mask、样本 ID）。本轮不修改自然缺失导出与数据预处理工具；实验输出覆盖保护针对 train.py/evaluate.py。
 
 ## 验证与限制
+
+最新五组实验变更已在 CPU 合成数据上通过实际训练/评测检查：真实 ResNet50、缩小的 Transformer，三组适配各 2 轮、五组评测、冻结参数与 BN 不变、固定 LR、相同评测 Mask，以及拒绝复用输出目录。此检查不能替代默认规模 DVM 实验；以下保留历史验证范围。
 
 上一轮完成核心数值对照、前向/反向、数据处理检查、合成原始 CSV/JPG 的 Notebook 逐单元执行及与 CLI 输出一致性检查、Lightning 短训练、填补评测和导出。Notebook 代码在同一 IPython 会话依次执行；当前环境不允许启动 Jupyter TCP 内核，未验证浏览器交互界面。按要求不交付测试代码与详细报告。
 
@@ -199,5 +157,6 @@ MAR 要求 anchor 始终可见，默认字段 4=Wheelbase；真实数据不满�
 
 本项目位于独立仓库 `xxiiiixx/TIP-Imputation`；安装、Notebook 与训练命令均从仓库根目录执行。
 
-每项修改使用独立分支和 PR，记录修改动机、实际验证及未运行项。真实 DVM 的阶段计数和指标需实际运行后记录；数据、权重、环境与运行产物留在本地，已由本目录 `.gitignore` 排除。
+模型/训练代码修改使用独立分支和 PR；纯文档及配置说明可按授权直接提交 main。记录修改动机、实际验证及未运行项。真实 DVM 的阶段计数和指标需实际运行后记录；数据、权重、环境与运行产物留在本地，已由本目录 `.gitignore` 排除。
+
 

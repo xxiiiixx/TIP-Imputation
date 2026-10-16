@@ -2,7 +2,7 @@
 
 核对版本：[siyi-wind/TIP](https://github.com/siyi-wind/TIP/tree/87c19085843314262ccc077a86ebb3368d903727)，commit `87c19085843314262ccc077a86ebb3368d903727`。本轮重新读取该版本源码，沿用上一轮项目，不重新设计方法。官方已经使用 PyTorch Lightning 1.6.4，本项目是提取核心并迁移至 2.5.0.post0。
 
-## 1. 已确认保留的算法行为
+## 1. 已确认保留的预训练算法行为
 
 | 模块 | 官方实现与当前一致的行为 | 不能随意替换的原因 |
 |---|---|---|
@@ -95,3 +95,14 @@
 使用 Lightning 原生回调，在验证结束检查，并由 checkpoint 保存恢复计数。新版续训禁止静默改变早停配置；旧 checkpoint 无早停历史时从恢复后的验证开始。best 按严格最低指标保存，early stopping 则使用 min_delta 判断改善；末次权重不自动回退至 best。固定 500 轮对照的命令及旧 checkpoint 迁移限制见 README。
 
 本轮缺少 PyTorch/Lightning 与真实训练日志，只验证配置、回调接线及 Python 语法，并核对 Lightning 2.5.0.post0 官方回调源码；没有运行 GPU/DVM 训练，也没有验证这组耐心值能否避免过早停止。
+
+## 当前：五组填补实验与独立后训练参数
+
+本次仅增加冻结主干实验及必要配置/输出保护，不修改预训练结构、三损失或 Mask。当前执行组限定为 mean、TIP 直接填补、TIP 全部微调、TIP 冻结主干、FUG，见 [EXPERIMENTS.md](EXPERIMENTS.md)。
+
+重新核查官方 `configs/config_dvm_TIP.yaml`、`models/Evaluator.py`、`models/Tip_utils/Tip_downstream.py`、`trainers/evaluate.py`，仍固定同一官方 commit。官方 DVM 下游 Adam 使用 lr_eval=1e-4、weight_decay_eval=0。Evaluator 实际直接返回 optimizer，因此已创建的 ReduceLROnPlateau 未注册；本项目后训练据此采用固定学习率、无 warmup。预训练保持原 warmup/cosine。参数独立放在 adaptation，三组后训练默认共用；100 轮上限、MTR 目标与 val/mtr 选模是本项目填补协议，不是官方分类协议的完整复现。
+
+官方冻结主干并新建分类头；本项目冻结组保留既有重建头，仅训练该头，并额外固定主干 eval 模式以防 BN 状态改变。优势是能隔离头部适配收益，代价是主干不能适应新目标；是否优于全量微调需实测。冻结组优化器只接收可训练参数，不兼容全量优化器状态的直接 resume；旧预训练权重仍可严格加载用于热启动或推理。
+
+命名实验自动读取 YAML 的初始化和输出路径，不再需要终端路径变量。评测 output 改为独占目录，旧 --checkpoint/--baseline 参数迁移到配置；训练/评测均拒绝已有目录，resume 同样需要新目录。单次 fit 内正常更新 best 不受影响，新目录也不自动复制旧 best。所有既有实验结果保留。临时验证代码不提交，真实 DVM 性能尚未在本次环境验证。
+

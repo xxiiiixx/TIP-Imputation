@@ -1,5 +1,4 @@
 import argparse
-from pathlib import Path
 import json
 import time
 import torch
@@ -7,7 +6,7 @@ import yaml
 import pytorch_lightning as pl
 from pytorch_lightning.callbacks import EarlyStopping, ModelCheckpoint, LearningRateMonitor
 from pytorch_lightning.loggers import CSVLogger
-from common import read_config, make_model
+from common import EXPERIMENTS, read_config, make_model, new_output_dir
 from data.dvm import DVMDataModule
 
 
@@ -24,10 +23,15 @@ def main():
     """
     p = argparse.ArgumentParser()
     p.add_argument("--config", default="configs/dvm.yaml")
+    p.add_argument("--experiment", choices=EXPERIMENTS)
     p.add_argument("--set", nargs="*", default=[])
     args = p.parse_args()
 
-    cfg = read_config(args.config, args.set)
+    if args.experiment in ("mean", "tip_direct"):
+        p.error("mean 和 tip_direct 不训练，请使用 evaluate.py。")
+    cfg = read_config(args.config, args.set, args.experiment)
+    # 在加载数据、权重及启动训练前拒绝复用已有目录，包括 resume。
+    out = new_output_dir(cfg["output"])
 
     # 固定随机性，确保数据划分、初始化和训练过程可复现。
     pl.seed_everything(cfg["seed"], workers=True)
@@ -58,9 +62,15 @@ def main():
         ]
 
         assert saved["metadata"] == dm.metadata
+        assert saved["cfg"].get("freeze_backbone", False) == cfg["freeze_backbone"], (
+            "Resume must retain the trainable parameter set."
+        )
 
-        for key in ["model", "method", "stage", "loss", "optim", "gate"]:
+        for key in ["model", "method", "stage", "loss", "gate"]:
             assert saved["cfg"][key] == cfg[key], f"Resume changed {key}"
+        old_optim = dict(saved["cfg"]["optim"])
+        old_optim.setdefault("scheduler", "warmup_cosine")
+        assert old_optim == cfg["optim"], "Resume changed optimizer/scheduler settings."
 
         # 保持调度器总训练周期一致，否则学习率轨迹会发生变化。    
         assert saved["cfg"]["trainer"]["max_epochs"] == cfg["trainer"]["max_epochs"], (
@@ -74,9 +84,7 @@ def main():
         else:
             print("旧 checkpoint 无早停记录：新早停从恢复后的验证开始计数；建议使用新的 output 目录。")
 
-    out = Path(cfg["output"])
     print(f"输出目录: {out}")
-    out.mkdir(parents=True, exist_ok=True)
 
     # 保存本次实验配置和数据元信息，保证结果可追溯。
     (out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
@@ -109,6 +117,7 @@ def main():
     profile = {
         "seconds": time.perf_counter() - start,
         "parameters": sum(p.numel() for p in model.parameters()),
+        "trainable_parameters": sum(p.numel() for p in model.parameters() if p.requires_grad),
         "cuda_peak_bytes": torch.cuda.max_memory_allocated() if torch.cuda.is_available() else None,
         "best_checkpoint": callback.best_model_path,
         "monitor": selection["monitor"],
@@ -124,3 +133,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
