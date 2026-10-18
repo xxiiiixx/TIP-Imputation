@@ -1,6 +1,4 @@
 seed: 2022
-stage: pretrain                    # pretrain | impute
-method: tip                        # tip | tabular | gated
 output: /backup01/caiwang/DVM/runs/tip_complete_v3         # 新协议使用独立训练目录
 init_checkpoint: null              # 仅热启动权重，重新建立优化器
 resume: null                       # 恢复完整训练状态
@@ -8,7 +6,7 @@ early_stopping:
   enabled: true
   monitor: val/mtr                  # best.ckpt 也使用此指标；可改为 val/loss
   patience: 50                     # 无显著改善的验证次数；当前每轮验证一次
-  min_delta: 0.0001                 # 早停要求绝对下降超过该值；初始设置，非已调优结果
+  min_delta: 0.0001                 # 早停要求绝对下降超过该值
 data:
   root: /backup01/caiwang/DVM/dvm_complete_v3    # 仅完整原始样本；不覆盖 v2 数据
   image_root: /backup01/caiwang/DVM/resized_DVM
@@ -54,6 +52,24 @@ optim:
   betas: [0.9, 0.999]
   eps: 1.0e-8
   warmup_epochs: 10
+  scheduler: warmup_cosine          # 预训练保持原行为
+# 后训练独立配置：参考官方 DVM Evaluator 的 Adam lr_eval=1e-4、weight_decay_eval=0。
+# 官方 Evaluator 实际直接 return optimizer，未启用其创建的 Plateau scheduler。
+# 这是对官方分类训练设置的借鉴，不是官方发布的重建适配协议。
+adaptation:
+  max_epochs: 100                   # 本项目适配上限，不是官方默认 500
+  optim:
+    lr: 0.0001
+    weight_decay: 0.0
+    betas: [0.9, 0.999]
+    eps: 1.0e-8
+    scheduler: none                 # 固定 LR，从首个 epoch 开始有效更新
+    warmup_epochs: 0
+  early_stopping:
+    enabled: true
+    monitor: val/mtr                # 填补目标；官方分类按验证任务指标选模
+    patience: 10
+    min_delta: 0.0001
 trainer:
   accelerator: auto
   devices: 1
@@ -69,15 +85,11 @@ trainer:
   gradient_clip_val: 0.0
   accumulate_grad_batches: 1
 gate:
-  hidden: 64
-  temperature: 1.0
-  expert_weight: 0.5
-  utility_weight: 0.1
-  shuffle_probability: 0.25
-  fixed_weight: null
-  # 上一轮候选方法参数；不属于官方 TIP。
+  hidden_dims: [256, 64]            # 类别和数值各一个共享字段 MLP
+  beta_max: 2.0                     # beta = 2*tanh(z)，允许负值和大于 1 的系数
+  tabular_weight: 0.25              # 融合 MTR + 0.25*表格 MTR
 evaluation:
-  split: test
+  split: val                       # 先在 val 开发，冻结方案后改 test 并更换输出目录
   mask_rate: 0.5
   mechanism: mcar                   # mcar | mar | mnar | column
   seed: 2024
@@ -86,20 +98,19 @@ evaluation:
   fields: []                        # column 机制要遮盖的字段索引
   image: normal                     # normal | zero | shuffle
   categorical_decoding: global      # global | legal；须报告解码策略
-  output: /backup01/caiwang/DVM/runs/evaluation.json
 
-# 预训练后的实验路径：由 EXPERIMENTS.md 的 Bash 准备段读取。
-# train/evaluate 不会自动展开此区块，也不支持 YAML 路径插值。
-# pretrained_checkpoint 必须指向你实际完成训练后选定的 checkpoint。
+# 三组共享数据和评测 Mask；所有路径只在本文件设置。
+# 新目录与旧 postpretrain_v2 分离，防止新旧 FUG checkpoint 混用。
 experiments:
   pretrained_checkpoint: /backup01/caiwang/DVM/runs/tip_complete_v3/checkpoints/best.ckpt
-  results_root: /backup01/caiwang/DVM/runs/postpretrain_v1/evaluation
-  runs:
-    tip_mtr: /backup01/caiwang/DVM/runs/postpretrain_v1/tip_mtr
-    fug: /backup01/caiwang/DVM/runs/postpretrain_v1/fug
-    tip_mtr_scratch: /backup01/caiwang/DVM/runs/postpretrain_v1/tip_mtr_scratch
-    tabular: /backup01/caiwang/DVM/runs/postpretrain_v1/tabular
-    fug_no_utility: /backup01/caiwang/DVM/runs/postpretrain_v1/fug_no_utility
-    fug_fixed: /backup01/caiwang/DVM/runs/postpretrain_v1/fug_fixed
-    fug_shuffle: /backup01/caiwang/DVM/runs/postpretrain_v1/fug_shuffle
+  mean:
+    evaluation_output: /backup01/caiwang/DVM/runs/fug_signed_v1/evaluation/val/mean
+  tip_direct:
+    evaluation_output: /backup01/caiwang/DVM/runs/fug_signed_v1/evaluation/val/tip_direct
+  fug_frozen:
+    output: /backup01/caiwang/DVM/runs/fug_signed_v1/fug_frozen
+    evaluation_output: /backup01/caiwang/DVM/runs/fug_signed_v1/evaluation/val/fug_frozen
 
+# 新版 FUG 分专家评测、系数分布和逐字段误差分析。
+diagnostics:
+  output: /backup01/caiwang/DVM/runs/fug_signed_v1/diagnostics/val/fug_frozen

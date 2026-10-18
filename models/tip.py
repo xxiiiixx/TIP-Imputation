@@ -40,6 +40,23 @@ class TIP(pl.LightningModule):
         self.predictor_tabular = TabularPredictor(m["dim"], cards, self.nn)
         self.itm_head = nn.Linear(m["dim"], 2)
 
+        # 只在填补适配中冻结；沿用预训练重建头，不随机重置它。
+        if cfg.get("freeze_backbone", False):
+            if cfg["stage"] != "impute" or cfg["method"] != "tip":
+                raise ValueError("freeze_backbone only supports TIP imputation adaptation.")
+            self.requires_grad_(False)
+            self.predictor_tabular.requires_grad_(True)
+            self.train(self.training)
+
+    def train(self, mode=True):
+        """冻结组仅重建头进入训练模式；Lightning 切换模式后主干 BN/Dropout 仍固定。"""
+        super().train(mode)
+        if self.cfg.get("freeze_backbone", False):
+            for name, module in self.named_children():
+                if name != "predictor_tabular":
+                    module.eval()
+        return self
+
     def image(self, x):
         """RGB [B,3,H,W] → 对比投影 [B,P]、空间网格 [B,2048,H/32,W/32]。"""
         f = self.encoder_imaging(x)
@@ -111,15 +128,17 @@ class TIP(pl.LightningModule):
         return self.step(batch, "val")
 
     def configure_optimizers(self):
-        """Adam + 按 epoch 的线性 warmup/cosine；默认 10/500 epoch，与 bolts 公式一致。"""
+        """预训练沿用 warmup/cosine；适配默认 Adam 固定学习率，超参由独立配置提供。"""
         o = self.cfg["optim"]
         opt = torch.optim.Adam(
-            self.parameters(),
+            (p for p in self.parameters() if p.requires_grad),
             lr=o["lr"],
             weight_decay=o["weight_decay"],
             betas=tuple(o["betas"]),
             eps=o["eps"],
         )
+        if o.get("scheduler", "warmup_cosine") == "none":
+            return opt
         warm, total = o["warmup_epochs"], self.cfg["trainer"]["max_epochs"]
 
         def schedule(e):
@@ -137,3 +156,4 @@ class TabularOnly(TIP):
 
     def forward(self, image, values, missing):
         return self.predictor_tabular(self.encoder_tabular(values, missing, missing))
+

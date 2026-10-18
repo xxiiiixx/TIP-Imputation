@@ -1,10 +1,14 @@
 """按已保存的 manifest 将 JPG 转为逐图 uint8 RGB .npy；供 notebook/命令行复用。"""
 
 import argparse
+import sys
 from pathlib import Path
 import numpy as np
 import pandas as pd
 from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common import read_config
 
 
 def convert_images(prepared, image_root):
@@ -34,13 +38,14 @@ def convert_images(prepared, image_root):
 
 
 def main():
-    """例：--prepared datasets/dvm_prepared --image-root datasets/DVM/resized_DVM。"""
+    """从统一 YAML 读取表格目录和图像目录。"""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--prepared", required=True)
-    parser.add_argument("--image-root", required=True)
+    parser.add_argument("--config", default="configs/dvm.yaml")
     args = parser.parse_args()
-    print(convert_images(args.prepared, args.image_root))
+    cfg = read_config(args.config)
+    print(convert_images(cfg["data"]["root"], cfg["data"]["image_root"]))
 
 
 if __name__ == "__main__":
     main()
+

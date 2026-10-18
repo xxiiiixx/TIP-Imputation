@@ -3,12 +3,12 @@
 import argparse
 import json
 import time
-from pathlib import Path
 import numpy as np
 import torch
+import yaml
 import pytorch_lightning as pl
 from sklearn.metrics import accuracy_score, f1_score
-from common import read_config, load_model
+from common import EXPERIMENTS, read_config, load_model, new_output_dir
 from data.dvm import DVMDataset, DVMDataModule, load_metadata, read_split
 
 
@@ -71,12 +71,17 @@ def main():
 
     p = argparse.ArgumentParser()
     p.add_argument("--config", default="configs/dvm.yaml")
-    p.add_argument("--checkpoint")
-    p.add_argument("--baseline", choices=["mean_mode"])
-    p.add_argument("--set", nargs="*", default=[])
+    p.add_argument("--experiment", choices=EXPERIMENTS, required=True)
     a = p.parse_args()
 
-    cfg = read_config(a.config, a.set)
+    cfg = read_config(a.config, experiment=a.experiment)
+    ev = cfg["evaluation"]
+    checkpoint, baseline = ev["checkpoint"], ev["baseline"]
+    if baseline not in (None, "mean_mode") or bool(checkpoint) == bool(baseline):
+        p.error("在配置中设置 checkpoint 或 baseline=mean_mode，二者只能选一个。")
+    # output 现在表示独占目录；在推理前创建，已有目录直接报错。
+    out = new_output_dir(ev["output"])
+    (out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     pl.seed_everything(cfg["evaluation"]["seed"], workers=True)
 
     meta = load_metadata(cfg["data"]["root"])
@@ -90,7 +95,7 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     start = time.perf_counter()
 
-    if a.baseline:
+    if baseline:
         # 基线统计严格来自 train split，避免将评测集分布泄漏到基线预测中。
         train, obs, _ = read_split(cfg["data"]["root"], "train")
         row = [
@@ -103,10 +108,7 @@ def main():
         pred = np.tile(row, (len(ds), 1))
         params = 0
     else:
-        if not a.checkpoint:
-            p.error("--checkpoint or --baseline is required")
-
-        model = load_model(a.checkpoint, cfg, meta).to(device).eval()
+        model = load_model(checkpoint, cfg, meta).to(device).eval()
         params = sum(p.numel() for p in model.parameters())
         predictions = []
 
@@ -121,7 +123,7 @@ def main():
                 if cfg["evaluation"]["categorical_decoding"] == "global":
                     catpred = cat.argmax(-1) - torch.as_tensor(offsets, device=device)
                 else:
-                     # 字段独立分类头直接在各字段对应的类别区间内取最大概率。
+                    # 在同一个共享分类输出中，仅搜索当前字段的合法类别区间。
                     catpred = torch.stack(
                         [
                             cat[:, j, off : off + k].argmax(-1)
@@ -138,21 +140,17 @@ def main():
     result.update(
         protocol=meta["protocol"],
         evaluation=cfg["evaluation"],
-        checkpoint=a.checkpoint,
-        baseline=a.baseline,
+        checkpoint=checkpoint,
+        baseline=baseline,
         achieved_mask_rate=float(ds.fixed_mask.sum() / ds.observed.sum()),
         seconds=time.perf_counter() - start,
         parameters=params,
         device=str(device),
-        status="measured on provided dataset; consult protocol",
     )
 
-    path = Path(cfg["evaluation"]["output"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    
-    path.write_text(json.dumps(result, indent=2, allow_nan=False))
+    (out / "metrics.json").write_text(json.dumps(result, indent=2, allow_nan=False))
     np.savez_compressed(
-        path.with_suffix(".npz"),
+        out / "predictions.npz",
         predictions=pred,
         targets=ds.x,
         mask=ds.fixed_mask,
@@ -163,3 +161,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+

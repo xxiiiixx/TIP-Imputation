@@ -66,9 +66,8 @@ def main():
     """读取 YAML；检查通过后在准备目录保存 inspection.json。"""
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="configs/dvm.yaml")
-    parser.add_argument("--set", nargs="*", default=[])
     args = parser.parse_args()
-    cfg = read_config(args.config, args.set)
+    cfg = read_config(args.config)
     report = inspect_data(cfg)
     output = Path(cfg["data"]["root"]) / "inspection.json"
     output.write_text(json.dumps(report, indent=2))
@@ -77,3 +76,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
