@@ -24,12 +24,11 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--config", default="configs/dvm.yaml")
     p.add_argument("--experiment", choices=EXPERIMENTS)
-    p.add_argument("--set", nargs="*", default=[])
     args = p.parse_args()
 
     if args.experiment in ("mean", "tip_direct"):
         p.error("mean 和 tip_direct 不训练，请使用 evaluate.py。")
-    cfg = read_config(args.config, args.set, args.experiment)
+    cfg = read_config(args.config, experiment=args.experiment)
     # 在加载数据、权重及启动训练前拒绝复用已有目录，包括 resume。
     out = new_output_dir(cfg["output"])
 
@@ -44,45 +43,30 @@ def main():
     if cfg["init_checkpoint"]:
         c = torch.load(cfg["init_checkpoint"], map_location="cpu", weights_only=False)
 
-        # 确保预训练模型与当前数据/模型结构兼容，避免错误迁移参数。
-        assert c["hyper_parameters"]["metadata"] == dm.metadata
-        assert c["hyper_parameters"]["cfg"]["model"] == cfg["model"]
-
-        missing, unexpected = model.load_state_dict(c["state_dict"], strict=False)
-        assert not unexpected and all(k.startswith(("tab_head.", "gate.")) for k in missing)
-
-        # 新增模块无法直接加载时，用已有预测头初始化，减少训练初期不稳定。
-        if cfg["method"] == "gated" and missing:
+        if c["hyper_parameters"]["metadata"] != dm.metadata:
+            raise ValueError("Checkpoint preprocessing metadata differs.")
+        if c["hyper_parameters"]["cfg"]["model"] != cfg["model"]:
+            raise ValueError("初始化权重与当前 model 配置不一致。")
+        # 严格加载整个 TIP；FUG 新模块保持初始化值，表格头复制已加载的 TIP 头。
+        if cfg["method"] == "gated":
+            pretrained = make_model(c["hyper_parameters"]["cfg"], dm.metadata)
+            pretrained.load_state_dict(c["state_dict"], strict=True)
+            model.load_state_dict({**model.state_dict(), **pretrained.state_dict()}, strict=True)
             model.tab_head.load_state_dict(model.predictor_tabular.state_dict())
-
-    # 断点续训要求训练关键配置一致，避免恢复后产生不可比较的结果。
-    if cfg["resume"]:
-        saved = torch.load(cfg["resume"], map_location="cpu", weights_only=False)[
-            "hyper_parameters"
-        ]
-
-        assert saved["metadata"] == dm.metadata
-        assert saved["cfg"].get("freeze_backbone", False) == cfg["freeze_backbone"], (
-            "Resume must retain the trainable parameter set."
-        )
-
-        for key in ["model", "method", "stage", "loss", "gate"]:
-            assert saved["cfg"][key] == cfg[key], f"Resume changed {key}"
-        old_optim = dict(saved["cfg"]["optim"])
-        old_optim.setdefault("scheduler", "warmup_cosine")
-        assert old_optim == cfg["optim"], "Resume changed optimizer/scheduler settings."
-
-        # 保持调度器总训练周期一致，否则学习率轨迹会发生变化。    
-        assert saved["cfg"]["trainer"]["max_epochs"] == cfg["trainer"]["max_epochs"], (
-            "Resume must retain scheduler horizon."
-        )
-        # 新版续训须保留选模规则，避免恢复的 patience 状态与配置冲突。
-        if "early_stopping" in saved["cfg"]:
-            assert saved["cfg"]["early_stopping"] == cfg["early_stopping"], (
-                "Resume must retain early-stopping settings."
-            )
+            del pretrained
         else:
-            print("旧 checkpoint 无早停记录：新早停从恢复后的验证开始计数；建议使用新的 output 目录。")
+            model.load_state_dict(c["state_dict"], strict=True)
+
+    # 续训恢复优化器及 callback 状态；新输出目录保存本次运行的文件。
+    if cfg["resume"]:
+        saved = torch.load(cfg["resume"], map_location="cpu", weights_only=False)["hyper_parameters"]
+        if saved["metadata"] != dm.metadata:
+            raise ValueError("Checkpoint preprocessing metadata differs.")
+        for key in ("model", "method", "stage", "loss", "gate", "optim", "early_stopping"):
+            if saved["cfg"][key] != cfg[key]:
+                raise ValueError(f"Resume changed {key}")
+        if saved["cfg"]["trainer"]["max_epochs"] != cfg["trainer"]["max_epochs"]:
+            raise ValueError("Resume changed max_epochs.")
 
     print(f"输出目录: {out}")
 
@@ -124,7 +108,6 @@ def main():
         "best_score": float(callback.best_model_score) if callback.best_model_score is not None else None,
         "epochs_completed": trainer.current_epoch,
         "early_stopped": bool(trainer.should_stop),
-        "status": "completed configured fit; not evidence of DVM reproduction",
     }
 
     # 保存训练性能统计，便于实验对比和资源分析。
@@ -133,4 +116,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 

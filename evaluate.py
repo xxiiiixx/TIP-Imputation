@@ -71,11 +71,10 @@ def main():
 
     p = argparse.ArgumentParser()
     p.add_argument("--config", default="configs/dvm.yaml")
-    p.add_argument("--experiment", choices=EXPERIMENTS)
-    p.add_argument("--set", nargs="*", default=[])
+    p.add_argument("--experiment", choices=EXPERIMENTS, required=True)
     a = p.parse_args()
 
-    cfg = read_config(a.config, a.set, a.experiment)
+    cfg = read_config(a.config, experiment=a.experiment)
     ev = cfg["evaluation"]
     checkpoint, baseline = ev["checkpoint"], ev["baseline"]
     if baseline not in (None, "mean_mode") or bool(checkpoint) == bool(baseline):
@@ -147,7 +146,6 @@ def main():
         seconds=time.perf_counter() - start,
         parameters=params,
         device=str(device),
-        status="measured on provided dataset; consult protocol",
     )
 
     (out / "metrics.json").write_text(json.dumps(result, indent=2, allow_nan=False))
@@ -163,4 +161,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 

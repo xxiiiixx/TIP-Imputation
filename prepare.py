@@ -209,62 +209,6 @@ def raw(cfg):
     return arrays, make_manifests(frames), raw_metadata(meta)
 
 
-def official(directory):
-    """导入已存在的官方 CSV/PT，返回统一运行格式；不重新编码或标准化。
-
-    核对 ID、图像 basename 和 13 个非物理字段；四个物理字段无法由早期 full CSV 核验。
-    .pt 必须来自可信来源；此路径不能撤销官方上游的预填补/标准化，也无原单位。"""
-    import torch
-
-    base = Path(directory)
-    load = lambda p: torch.load(base / p, map_location="cpu", weights_only=False)
-    lengths = list(map(int, load("tabular_lengths_all_views_physical_reordered.pt")))
-    assert len(lengths) == 17 and all(x > 1 for x in lengths[:4]) and lengths[4:] == [1] * 13
-    arrays, manifests = {}, {}
-    for split in ["train", "val", "test"]:
-        x = pd.read_csv(
-            base / f"dvm_features_{split}_noOH_all_views_physical_jittered_50_reordered.csv",
-            header=None,
-        ).to_numpy("float32")
-        ids = [str(x) for x in load(f"{split}_ids_all_views.pt")]
-        paths = load(f"{split}_paths_all_views.pt")
-        full = pd.read_csv(
-            base / f"dvm_full_features_{split}_noOH_all_views.csv", dtype={"Adv_ID": str}
-        )
-        assert ids == full.Adv_ID.tolist(), (
-            "IDs must match full table order; length alone is insufficient."
-        )
-        assert [Path(p).name for p in paths] == full.Image_name.tolist()
-        assert x.shape == (len(ids), 17)
-        # 原 full 导出没有物理尺寸，只能交叉核对其余 13 个字段。
-        idx = [
-            CATEGORICAL.index(c) if c in CATEGORICAL else 4 + NUMERICAL.index(c)
-            for c in CATEGORICAL + NUMERICAL[4:]
-        ]
-        assert np.allclose(
-            x[:, idx], full[CATEGORICAL + NUMERICAL[4:]].to_numpy(float), rtol=1e-5, atol=1e-5
-        )
-        observed = np.isfinite(x)
-        for j, k in enumerate(lengths[:4]):
-            valid = x[observed[:, j], j]
-            assert ((valid >= 0) & (valid < k) & (valid == np.floor(valid))).all()
-        arrays[split] = (np.nan_to_num(x, nan=0), observed)
-        manifests[split] = pd.DataFrame(
-            {"sample_id": ids, "image_npy": [image_relative(Path(p).name) for p in paths]}
-        )
-    meta = {
-        "categorical": CATEGORICAL,
-        "numerical": NUMERICAL,
-        "cardinalities": lengths[:4],
-        "mean": [0.0] * 13,
-        "std": [1.0] * 13,
-        "numeric_units": "official_standardized_only",
-        "protocol": "official_export_unverified_preprocessing",
-        "notes": "Original normalization and physical imputation cannot be undone from these exports. Never label as leakage-controlled.",
-    }
-    return arrays, manifests, meta
-
-
 def save_prepared(arrays, manifests, meta, root):
     """保存各 split 的值、观测 mask、manifest 和 metadata；三组广告 ID 必须不相交。"""
     root = Path(root)
@@ -279,15 +223,12 @@ def save_prepared(arrays, manifests, meta, root):
 
 
 def main():
-    """命令行执行 raw 或 official 导入；图像转换由 notebook/convert_images 单独执行。"""
+    """命令行执行完整样本预处理；图像转换由 notebook/convert_images 单独执行。"""
     p = argparse.ArgumentParser()
     p.add_argument("--config", default="configs/dvm.yaml")
-    p.add_argument("--source", choices=["raw", "official"], default="raw")
-    p.add_argument("--official-dir")
-    p.add_argument("--set", nargs="*", default=[])
     a = p.parse_args()
-    cfg = read_config(a.config, a.set)
-    result = raw(cfg) if a.source == "raw" else official(a.official_dir)
+    cfg = read_config(a.config)
+    result = raw(cfg)
     save_prepared(*result, cfg["data"]["root"])
     print(
         json.dumps(
@@ -303,3 +244,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

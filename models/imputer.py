@@ -1,103 +1,94 @@
-"""上一轮的字段效用门控候选方法；与 TIP 预训练主体分离。"""
+"""冻结 TIP，在预测差异方向上联合训练表格专家和字段门控。"""
 
 import torch
 from torch import nn
 from .tip import TIP
 from .blocks import TabularPredictor
-from .losses import cell_errors, mixed_mean, reconstruction
+from .losses import reconstruction
 
 
-class UtilityGatedTIP(TIP):
-    """保留上一轮的字段效用门控候选原型；未证明优于 TIP，也不宣称新颖性成立。"""
+def make_gate(input_dim, hidden_dims):
+    """字段输入 [B,F,input_dim] → 无界系数 [B,F,1]；末层零初始化。"""
+    h1, h2 = hidden_dims
+    gate = nn.Sequential(
+        nn.Linear(input_dim, h1), nn.GELU(),
+        nn.Linear(h1, h2), nn.GELU(), nn.Linear(h2, 1),
+    )
+    nn.init.zeros_(gate[-1].weight)
+    nn.init.zeros_(gate[-1].bias)
+    return gate
+
+
+class FrozenGatedTIP(TIP):
+    """固定整个 TIP，只训练 tab_head、cat_gate 和 num_gate。
+
+    C=类别字段数，N=数值字段数，K=类别总数，D=表征维度。
+    beta 是外推系数而非概率；beta=0 时输出严格退化为 TIP。
+    """
 
     def __init__(self, cfg, metadata):
         super().__init__(cfg, metadata)
+        self.requires_grad_(False)
         d = cfg["model"]["dim"]
-        self.tab_head = TabularPredictor(d, metadata["cardinalities"], self.nn)
-        self.gate = nn.Sequential(
-            nn.Linear(3 * d + 1, cfg["gate"]["hidden"]),
-            nn.GELU(),
-            nn.Linear(cfg["gate"]["hidden"], 1),
-        )
-
-        # 新组固定整个 TIP（含原多模态重建头），只训练表格专家和门控。
-        # 开关只属于 FUG；不改变父类 TIP 的冻结策略或已有 FUG 默认行为。
-        if cfg["gate"].get("freeze_pretrained", False):
-            self.requires_grad_(False)
-            self.tab_head.requires_grad_(True)
-            self.gate.requires_grad_(True)
-            self.train(self.training)
+        cards = metadata["cardinalities"]
+        self.tab_head = TabularPredictor(d, cards, self.nn)
+        self.tab_head.load_state_dict(self.predictor_tabular.state_dict())
+        hidden = cfg["gate"]["hidden_dims"]
+        self.cat_gate = make_gate(3 * d + 1 + 2 * sum(cards), hidden)
+        self.num_gate = make_gate(3 * d + 4, hidden)
+        self.train(self.training)
 
     def train(self, mode=True):
-        """新冻结组保持 TIP 参数及 BN/Dropout 状态固定，两个新增模块跟随训练模式。"""
+        """训练新增模块时，原 TIP 仍为 eval，固定 BN 统计及 Dropout 行为。"""
         super().train(mode)
-        if self.cfg["gate"].get("freeze_pretrained", False):
-            for name, module in self.named_children():
-                if name not in ("tab_head", "gate"):
-                    module.eval()
+        for name, module in self.named_children():
+            if name not in ("tab_head", "cat_gate", "num_gate"):
+                module.eval()
         return self
 
     def experts(self, image, values, missing):
-        """图像和隐藏后的表格 → 两专家输出与门控 logits [B,C+N]。
+        """隐藏后的输入 → 表格预测 a、TIP 预测 b、系数 beta [B,C+N]。
 
-        门控只读取表格 t、融合 u、u-t 和缺失比例；不读取被隐藏的真值。"""
-        _, f = self.image(image)
-        t = self.encoder_tabular(values, missing, missing)
-        u = self.encoder_multimodal(t, f)
+        门控输入包括字段表征、缺失比例及 detach 后的专家预测；不读取真值。
+        表格预测 a 本身保留梯度，接受融合损失和自身重建损失的共同监督。
+        """
+        with torch.no_grad():
+            _, f = self.image(image)
+            t = self.encoder_tabular(values, missing, missing)
+            u = self.encoder_multimodal(t, f)
+            b = self.predictor_tabular(u)
+        a = self.tab_head(t)
         frac = missing.float().mean(1)[:, None, None].expand(-1, self.nc + self.nn, 1)
-        # 门控输入仅来自隐藏后的表示与缺失比例，不含真值。
-        g = self.gate(torch.cat([t[:, 1:], u[:, 1:], u[:, 1:] - t[:, 1:], frac], -1)).squeeze(-1)
-        return self.tab_head(t), self.predictor_tabular(u), g
+        context = torch.cat([t[:, 1:], u[:, 1:], u[:, 1:] - t[:, 1:], frac], -1)
+        cat_input = torch.cat([
+            context[:, :self.nc], a[0].detach().softmax(-1), b[0].softmax(-1),
+        ], -1)
+        at, bm = a[1].detach(), b[1]
+        num_input = torch.cat([context[:, self.nc:], at, bm, at - bm], -1)
+        z = torch.cat([self.cat_gate(cat_input), self.num_gate(num_input)], 1).squeeze(-1)
+        beta = self.cfg["gate"]["beta_max"] * z.tanh()
+        return a, b, beta
 
-    def combine(self, a, b, g):
-        """按字段 sigmoid(g) 混合类别概率和数值点估计；fixed_weight 用于固定门消融。"""
-        weight = g.sigmoid()
-        fixed = self.cfg["gate"]["fixed_weight"]
-        if fixed is not None:
-            weight = torch.full_like(weight, fixed)
-        w = weight[:, : self.nc, None]
-        # 在概率空间混合，随后取 log；保留官方全局类别空间。
-        cat = ((1 - w) * a[0].softmax(-1) + w * b[0].softmax(-1)).clamp_min(1e-30).log()
-        w = weight[:, self.nc :, None]
-        return cat, (1 - w) * a[1] + w * b[1]
+    def combine(self, a, b, beta):
+        """数值与类别 logits 均按 b + beta*(a-b) 融合，保持全局类别空间。"""
+        cat = b[0] + beta[:, :self.nc, None] * (a[0] - b[0])
+        num = b[1] + beta[:, self.nc:, None] * (a[1] - b[1])
+        return cat, num
 
     def forward(self, image, values, missing):
-        """与 TIP.forward 接口一致；返回融合后的类别 log 概率和数值预测。"""
-        a, b, g = self.experts(image, values, missing)
-        return self.combine(a, b, g)
+        """返回类别 logits [B,C,K] 和标准化数值 [B,N,1]。"""
+        return self.combine(*self.experts(image, values, missing))
 
     def impute_loss(self, batch):
-        """适配损失 = 混合重建 + 专家辅助项 + 效用监督项。
+        """融合 MTR + lambda_T*表格 MTR；只监督有真值的人工遮盖单元。
 
-        效用软标签 sigmoid((表格误差-多模态误差)/T) 停止梯度；真值只作训练监督。
-        训练时按配置循环错配图像，不额外调用 ResNet；此操作不构成因果保证。"""
-        image = batch["image"]
-        # 错配是既有训练对照操作，不意味着因果识别。
-        # 循环位移保证 batch>=2 时不与自身配对，无额外 ResNet 前向。
-        if self.training:
-            use_wrong = (
-                torch.rand(len(image), device=image.device)
-                < self.cfg["gate"]["shuffle_probability"]
-            )
-            image = torch.where(use_wrong[:, None, None, None], image.roll(1, 0), image)
-        a, b, g = self.experts(image, batch["input"], batch["missing"])
-        offsets = self.encoder_tabular.cat_offsets
-        ea, eb = cell_errors(a, batch["target"], offsets), cell_errors(b, batch["target"], offsets)
-        # 真值只用于监督门控，detach 阻止目标随当前反传一起优化。
-        utility = ((ea - eb).detach() / self.cfg["gate"]["temperature"]).sigmoid()
-        gate_loss = mixed_mean(
-            nn.functional.binary_cross_entropy_with_logits(g, utility, reduction="none"),
-            batch["mask"],
-            self.nc,
-        )
-        expert = (
-            mixed_mean(ea, batch["mask"], self.nc) + mixed_mean(eb, batch["mask"], self.nc)
-        ) / 2
-        rec = reconstruction(self.combine(a, b, g), batch["target"], batch["mask"], offsets)
-        loss = (
-            rec
-            + self.cfg["gate"]["expert_weight"] * expert
-            + self.cfg["gate"]["utility_weight"] * gate_loss
-        )
-        return loss, {"mtr": rec, "expert": expert, "gate": gate_loss}
+        不再使用专家误差差值的 sigmoid/BCE 软标签。beta=0 的初始阶段，
+        表格辅助项仍提供梯度；分类和数值沿用 TIP 的分类型归约及损失公式。
+        """
+        a, b, beta = self.experts(batch["image"], batch["input"], batch["missing"])
+        args = batch["target"], batch["mask"], self.encoder_tabular.cat_offsets
+        rec = reconstruction(self.combine(a, b, beta), *args)
+        tab = reconstruction(a, *args)
+        return rec + self.cfg["gate"]["tabular_weight"] * tab, {"mtr": rec, "tabular": tab}
+
 
