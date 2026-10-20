@@ -13,10 +13,10 @@ TIP 预训练入口仍保留，供准备共同的初始化 checkpoint。FUG 使�
 ## 阅读顺序
 
 1. **本文件**：安装、数据和最短运行路径。
-2. **[RESULTS.md](RESULTS.md)**：现有 DVM 结果、可直接得到的结论及对应原始文件。
-3. **[CODE_GUIDE.md](CODE_GUIDE.md)**：主要代码、Tensor shape、门控公式、损失和梯度路径。
-4. **[EXPERIMENTS.md](EXPERIMENTS.md)**：三个实验的执行顺序、路径设置、输出与分析方法。
-5. **[TIP_differences.md](TIP_differences.md)**：官方 TIP 来源、保留的算法行为及数据协议差异。
+2. **[docs/RESULTS.md](docs/RESULTS.md)**：现有 DVM 结果、可直接得到的结论及对应原始文件。
+3. **[docs/CODE_GUIDE.md](docs/CODE_GUIDE.md)**：主要代码、Tensor shape、门控公式、损失和梯度路径。
+4. **[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)**：三个实验的执行顺序、路径设置、输出与分析方法。
+5. **[docs/TIP_differences.md](docs/TIP_differences.md)**：官方 TIP 来源、保留的算法行为及数据协议差异。
 6. 需要准备数据时，从头执行 **[preprocess_dvm.ipynb](preprocess_dvm.ipynb)**。
 
 ## 安装

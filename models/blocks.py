@@ -1,4 +1,4 @@
-"""TIP 注意力、字段编码与重建头；来源/版本见 TIP_differences.md（Apache-2.0）。"""
+"""TIP 注意力、字段编码与重建头；来源/版本见 docs/TIP_differences.md（Apache-2.0）。"""
 
 import torch
 from torch import nn

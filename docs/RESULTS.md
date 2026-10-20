@@ -4,10 +4,10 @@
 
 ## 1. 结果文件与阅读顺序
 
-1. [summary.csv](results/legacy_fug_frozen/summary.csv)：四路整体指标。
-2. [metrics_by_field.csv](results/legacy_fug_frozen/metrics_by_field.csv)：各字段原单位及标准化误差。
-3. [gate_by_field.csv](results/legacy_fug_frozen/gate_by_field.csv)：旧版多模态权重、专家胜率和融合损失变化。
-4. [diagnostics.json](results/legacy_fug_frozen/diagnostics.json)：用户提供的原始记录，保留全部精度、checkpoint 路径和诊断字段。
+1. [summary.csv](../results/legacy_fug_frozen/summary.csv)：四路整体指标。
+2. [metrics_by_field.csv](../results/legacy_fug_frozen/metrics_by_field.csv)：各字段原单位及标准化误差。
+3. [gate_by_field.csv](../results/legacy_fug_frozen/gate_by_field.csv)：旧版多模态权重、专家胜率和融合损失变化。
+4. [diagnostics.json](../results/legacy_fug_frozen/diagnostics.json)：用户提供的原始记录，保留全部精度、checkpoint 路径和诊断字段。
 
 三个 CSV 直接从 JSON 提取。表格/多模态专家是同一 FUG 的内部预测路径，不是额外训练实验。
 
