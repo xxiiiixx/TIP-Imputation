@@ -69,7 +69,3 @@ python train.py --config configs/dvm.yaml
 训练输出 `config.yaml`、`metadata.json`、`metrics/version_0/metrics.csv`、`checkpoints/best.ckpt`、`last.ckpt` 和 `profile.json`。早停与最佳权重均监控 `val/mtr`；预训练最多 500 轮。
 
 评测输出 `metrics.json` 与 `predictions.npz`：数值报告原单位 MAE/RMSE 及标准化宏平均，类别单独报告 Accuracy/Macro-F1，两者不合成单一跨量纲指标。
-
-## 历史
-
-本仓库曾包含一个固定 TIP、另训表格专家与字段门控的融合实验。两轮测量（单阶段与两阶段训练）显示该融合的 oracle 增益为 0.1% 量级，逐字段满足 `ρ·k ≈ 1`，源于两个专家共享嵌套输入：多模态专家的输入完整包含表格专家的输入，弱专家无法携带强专家缺少的信息。相应代码与结果已移除，可在 Git 历史中查阅：`b57140e` 及之前。

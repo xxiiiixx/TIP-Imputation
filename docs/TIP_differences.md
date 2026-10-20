@@ -16,7 +16,7 @@
 | 总损失 | 默认三项算术平均 | `TipModel3Loss.py` |
 | 优化 | Adam 3e-4、wd=1.5e-6、10 epoch warmup、cosine 至训练上限 | `configs/config_dvm_TIP.yaml`、`utils/utils.py` |
 
-本次 FUG 调整保持 `models/tip.py`、`models/blocks.py`、`models/losses.py` 和 `data/dvm.py` 的计算逻辑。原多模态重建头属于冻结的 TIP。
+本仓库保持 `models/tip.py`、`models/blocks.py`、`models/losses.py` 和 `data/dvm.py` 与官方 TIP 一致的计算逻辑。
 
 ## 有意保留的差异
 
@@ -31,8 +31,7 @@
 | 四个尺寸 | 不按车型预填、不加随机抖动 | 避免把人为尺寸当成填补真值 |
 | 数据划分 | 保留 40/10/50 车型分层比例，第二次分层标签按打乱后的 ID 对齐 | 修正标签顺序错位，划分按当前协议重建 |
 | 图像加速 | 逐图 uint8 HWC RGB `.npy`，训练仍执行 ResNet50 | 节省 JPEG 解码，不缓存池化视觉特征 |
-| FUG 后训练 | 固定 TIP，训练表格头与分类型外推门控 | 项目新增方法，与 TIP 预训练分离 |
 
-FUG 的 Adam lr=1e-4、weight_decay=0、无调度借鉴官方 DVM Evaluator 实际返回的优化器设置。官方下游是分类；本项目后训练优化遮盖字段的重建，训练上限 100、早停 patience=10、min_delta=1e-4。
+评估协议与训练流程均按 TIP 原设定执行，不做后训练。
 
 数据协议名称为 `raw_complete_case_train_only_v3`。当前划分允许同一车型出现在不同 split，属于样本级泛化评测。历史源码与数据处理修订记录均保存在 Git 历史。
