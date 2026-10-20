@@ -8,7 +8,7 @@ import torch
 import yaml
 import pytorch_lightning as pl
 from sklearn.metrics import accuracy_score, f1_score
-from common import EXPERIMENTS, read_config, load_model, new_output_dir
+from common import EXPERIMENTS, experiment_config, load_model, new_output_dir
 from data.dvm import DVMDataset, DVMDataModule, load_metadata, read_split
 
 
@@ -74,7 +74,7 @@ def main():
     p.add_argument("--experiment", choices=EXPERIMENTS, required=True)
     a = p.parse_args()
 
-    cfg = read_config(a.config, experiment=a.experiment)
+    cfg = experiment_config(a.config, a.experiment)
     ev = cfg["evaluation"]
     checkpoint, baseline = ev["checkpoint"], ev["baseline"]
     if baseline not in (None, "mean_mode") or bool(checkpoint) == bool(baseline):

@@ -1,46 +1,33 @@
-"""三个实验的配置、模型加载和输出目录管理。"""
+"""TIP baseline 的配置解析、模型加载与输出目录管理。"""
 
 from pathlib import Path
 import copy
 import yaml
 from models.tip import TIP
-from models.imputer import FrozenGatedTIP
 
 
-EXPERIMENTS = ("mean", "tip_direct", "fug_frozen")
+EXPERIMENTS = ("mean", "tip_direct")
 
 
-def read_config(path, experiment=None):
-    """读取 YAML；不传 experiment 为 TIP 预训练，传入后解析对应填补实验。"""
+def read_config(path):
+    """读取 YAML；顶层配置同时用于 TIP 预训练与两个评测实验。"""
     cfg = yaml.safe_load(Path(path).read_text())
-    cfg["freeze_backbone"] = False
-    cfg["stage"], cfg["method"] = "pretrain", "tip"
-    if experiment is not None:
-        if experiment not in EXPERIMENTS:
-            raise ValueError(f"Unknown experiment: {experiment}")
-        plan, ev = cfg["experiments"], cfg["evaluation"]
-        run = plan[experiment]
-        cfg["stage"] = "impute"
-        cfg["method"] = "gated" if experiment == "fug_frozen" else "tip"
-        cfg["init_checkpoint"] = None if cfg["resume"] else plan["pretrained_checkpoint"]
-        ev["output"] = run["evaluation_output"]
-        ev["baseline"] = "mean_mode" if experiment == "mean" else None
-        ev["checkpoint"] = None if experiment == "mean" else plan["pretrained_checkpoint"]
-        if experiment == "fug_frozen":
-            cfg["output"] = run["output"]
-            # 两阶段训练的各阶段输出、轮数与监控指标；缺省时不启用。
-            cfg["fug_stages"] = run.get("stages")
-            # 两阶段时各阶段写自己的 checkpoints_<stage>/，评测应读最后一个阶段。
-            final = cfg["fug_stages"][-1]["name"] if cfg["fug_stages"] else None
-            sub = f"checkpoints_{final}" if final else "checkpoints"
-            ev["checkpoint"] = str(Path(run["output"]) / sub / "best.ckpt")
-        cfg["optim"] = copy.deepcopy(cfg["adaptation"]["optim"])
-        cfg["trainer"]["max_epochs"] = cfg["adaptation"]["max_epochs"]
-        cfg["early_stopping"] = copy.deepcopy(cfg["adaptation"]["early_stopping"])
     if cfg["resume"] and cfg["init_checkpoint"]:
         raise ValueError("resume 与 init_checkpoint 只能设置一个。")
     if cfg["trainer"]["devices"] != 1:
         raise ValueError("当前对比学习使用单设备批内负样本，请设置 devices: 1。")
+    return cfg
+
+
+def experiment_config(path, experiment):
+    """在顶层配置上解析一个评测实验：输出目录、checkpoint 或 mean 基线。"""
+    if experiment not in EXPERIMENTS:
+        raise ValueError(f"Unknown experiment: {experiment}")
+    cfg = read_config(path)
+    plan, ev = cfg["experiments"], cfg["evaluation"]
+    ev["output"] = plan[experiment]["evaluation_output"]
+    ev["baseline"] = "mean_mode" if experiment == "mean" else None
+    ev["checkpoint"] = None if experiment == "mean" else plan["pretrained_checkpoint"]
     return cfg
 
 
@@ -57,8 +44,8 @@ def new_output_dir(path):
 
 
 def make_model(cfg, meta):
-    """构建 TIP 或冻结 TIP 的新版 FUG，checkpoint 按保存时的配置恢复。"""
-    return {"tip": TIP, "gated": FrozenGatedTIP}[cfg["method"]](cfg, meta)
+    """构建 TIP。"""
+    return TIP(cfg, meta)
 
 
 def load_model(checkpoint, cfg, meta):

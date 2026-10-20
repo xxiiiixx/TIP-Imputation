@@ -165,12 +165,8 @@ class DVMDataset(Dataset):
             raise ValueError(
                 f"{path}: requires uint8 HWC RGB pixels, got {image.shape}, {image.dtype}; inspect source before converting."
             )
-        # 预训练保留官方强增强；填补适配只 resize，以免改变待填的车身颜色。
-        aug = (
-            self.training
-            and self.cfg["stage"] == "pretrain"
-            and random.random() < self.d["augmentation_rate"]
-        )
+        # 预训练保留官方强增强；评测只用 resize，以免改变待填的车身颜色。
+        aug = self.training and random.random() < self.d["augmentation_rate"]
         image = (self.augment if aug else self.resize)(image=image)["image"]
         image = torch.from_numpy(image.copy()).permute(2, 0, 1).float() / 255
         if self.evaluation and self.cfg["evaluation"]["image"] == "zero":
@@ -218,17 +214,11 @@ class DVMDataModule(pl.LightningDataModule):
 
     def train_dataloader(self):
         # 官方保留末尾不足 batch_size 的批次；ITM 单样本批次无法抽取负样本。
-        if (
-            self.cfg["stage"] == "pretrain"
-            and len(self.train_data) % self.cfg["data"]["batch_size"] == 1
-        ):
+        if len(self.train_data) % self.cfg["data"]["batch_size"] == 1:
             raise ValueError("ITM training singleton: choose a batch size with remainder != 1.")
         return self.loader(self.train_data, True)
 
     def val_dataloader(self):
-        if (
-            self.cfg["stage"] == "pretrain"
-            and len(self.val_data) % self.cfg["data"]["batch_size"] == 1
-        ):
+        if len(self.val_data) % self.cfg["data"]["batch_size"] == 1:
             raise ValueError("ITM validation singleton: choose a batch size with remainder != 1.")
         return self.loader(self.val_data)

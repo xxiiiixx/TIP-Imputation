@@ -1,4 +1,4 @@
-"""DVM 的 TIP 主体：保留官方模型和三损失，使用 Lightning 管理训练。"""
+"""TIP 预训练与推理：官方三损失（ITC/ITM/MTR），Lightning 管理训练。"""
 
 import math
 import torch
@@ -15,7 +15,7 @@ def projection(n, h, o):
 
 
 class TIP(pl.LightningModule):
-    """TIP 三损失预训练与独立的 MTR 填补适配。
+    """TIP 三损失预训练。
 
     cfg 来自 YAML，metadata 来自预处理；类别数从训练词典读取，不硬编码。
     B=批大小，C=类别字段数，K=类别总数，N=数值字段数，D=隐藏维度。"""
@@ -40,30 +40,13 @@ class TIP(pl.LightningModule):
         self.predictor_tabular = TabularPredictor(m["dim"], cards, self.nn)
         self.itm_head = nn.Linear(m["dim"], 2)
 
-        # 只在填补适配中冻结；沿用预训练重建头，不随机重置它。
-        if cfg.get("freeze_backbone", False):
-            if cfg["stage"] != "impute" or cfg["method"] != "tip":
-                raise ValueError("freeze_backbone only supports TIP imputation adaptation.")
-            self.requires_grad_(False)
-            self.predictor_tabular.requires_grad_(True)
-            self.train(self.training)
-
-    def train(self, mode=True):
-        """冻结组仅重建头进入训练模式；Lightning 切换模式后主干 BN/Dropout 仍固定。"""
-        super().train(mode)
-        if self.cfg.get("freeze_backbone", False):
-            for name, module in self.named_children():
-                if name != "predictor_tabular":
-                    module.eval()
-        return self
-
     def image(self, x):
         """RGB [B,3,H,W] → 对比投影 [B,P]、空间网格 [B,2048,H/32,W/32]。"""
         f = self.encoder_imaging(x)
         return self.projector_imaging(f.mean((2, 3))), f
 
     def forward(self, image, values, missing):
-        """填补前向：image [B,3,H,W]、values/missing [B,C+N]。
+        """推理前向：image [B,3,H,W]、values/missing [B,C+N]。
 
         missing=True 表示不可见；输出类别 logits [B,C,K]、数值 [B,N,1]。
         例：missing[:,0]=True 时，第一类别字段的输入值不会进入编码器。"""
@@ -101,18 +84,9 @@ class TIP(pl.LightningModule):
         w = self.cfg["loss"]["weights"]
         return (itc * w[0] + itm * w[1] + mtr * w[2]) / sum(w), {"itc": itc, "itm": itm, "mtr": mtr}
 
-    def impute_loss(self, b):
-        """独立适配阶段只优化 MTR；这不是对官方三损失预训练的替换。"""
-        pred = self(b["image"], b["input"], b["missing"])
-        loss = reconstruction(pred, b["target"], b["mask"], self.encoder_tabular.cat_offsets)
-        return loss, {"mtr": loss}
-
     def step(self, batch, split):
         """计算一个训练/验证 batch 的损失，并按真实 batch 大小汇总 epoch 指标。"""
-        if self.cfg["stage"] == "pretrain":
-            loss, terms = self.pretrain_loss(batch, validation=split == "val")
-        else:
-            loss, terms = self.impute_loss(batch)
+        loss, terms = self.pretrain_loss(batch, validation=split == "val")
         self.log_dict(
             {f"{split}/{k}": v for k, v in {"loss": loss, **terms}.items()},
             on_step=False,
@@ -128,7 +102,7 @@ class TIP(pl.LightningModule):
         return self.step(batch, "val")
 
     def configure_optimizers(self):
-        """预训练沿用 warmup/cosine；适配默认 Adam 固定学习率，超参由独立配置提供。"""
+        """warmup/cosine，超参由 YAML 的 optim 段提供。"""
         o = self.cfg["optim"]
         opt = torch.optim.Adam(
             (p for p in self.parameters() if p.requires_grad),
@@ -137,8 +111,6 @@ class TIP(pl.LightningModule):
             betas=tuple(o["betas"]),
             eps=o["eps"],
         )
-        if o.get("scheduler", "warmup_cosine") == "none":
-            return opt
         warm, total = o["warmup_epochs"], self.cfg["trainer"]["max_epochs"]
 
         def schedule(e):
@@ -149,11 +121,3 @@ class TIP(pl.LightningModule):
         # bolts 0.5.0 调度的闭式等价形式，按 epoch 更新。
         sch = torch.optim.lr_scheduler.LambdaLR(opt, schedule)
         return {"optimizer": opt, "lr_scheduler": {"scheduler": sch, "interval": "epoch"}}
-
-
-class TabularOnly(TIP):
-    """去图像适配消融：复用 TIP 表格编码器/重建头，forward 不读取图像。"""
-
-    def forward(self, image, values, missing):
-        return self.predictor_tabular(self.encoder_tabular(values, missing, missing))
-

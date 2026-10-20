@@ -1,5 +1,5 @@
 seed: 2022
-output: /backup01/caiwang/DVM/runs/tip_complete_v3         # 新协议使用独立训练目录
+output: /backup01/caiwang/DVM/runs/tip_complete_v3         # TIP 预训练输出目录
 init_checkpoint: null              # 仅热启动权重，重新建立优化器
 resume: null                       # 恢复完整训练状态
 early_stopping:
@@ -52,24 +52,6 @@ optim:
   betas: [0.9, 0.999]
   eps: 1.0e-8
   warmup_epochs: 10
-  scheduler: warmup_cosine          # 预训练保持原行为
-# 后训练独立配置：参考官方 DVM Evaluator 的 Adam lr_eval=1e-4、weight_decay_eval=0。
-# 官方 Evaluator 实际直接 return optimizer，未启用其创建的 Plateau scheduler。
-# 这是对官方分类训练设置的借鉴，不是官方发布的重建适配协议。
-adaptation:
-  max_epochs: 100                   # 本项目适配上限，不是官方默认 500
-  optim:
-    lr: 0.0001
-    weight_decay: 0.0
-    betas: [0.9, 0.999]
-    eps: 1.0e-8
-    scheduler: none                 # 固定 LR，从首个 epoch 开始有效更新
-    warmup_epochs: 0
-  early_stopping:
-    enabled: true
-    monitor: val/mtr                # 填补目标；官方分类按验证任务指标选模
-    patience: 10
-    min_delta: 0.0001
 trainer:
   accelerator: auto
   devices: 1
@@ -84,10 +66,6 @@ trainer:
   check_val_every_n_epoch: 1
   gradient_clip_val: 0.0
   accumulate_grad_batches: 1
-gate:
-  hidden_dims: [256, 64]            # 类别和数值各一个共享字段 MLP
-  beta_max: 2.0                     # beta = 2*tanh(z)，允许负值和大于 1 的系数
-  tabular_weight: 0.25              # 融合 MTR + 0.25*表格 MTR
 evaluation:
   split: val                       # 先在 val 开发，冻结方案后改 test 并更换输出目录
   mask_rate: 0.5
@@ -99,31 +77,10 @@ evaluation:
   image: normal                     # normal | zero | shuffle
   categorical_decoding: global      # global | legal；须报告解码策略
 
-# 三组共享数据和评测 Mask；所有路径只在本文件设置。
-# 新目录与旧 postpretrain_v2 分离，防止新旧 FUG checkpoint 混用。
+# 两个评测实验共享同一份 TIP checkpoint 与评测 Mask；路径只在本文件设置。
 experiments:
   pretrained_checkpoint: /backup01/caiwang/DVM/runs/tip_complete_v3/checkpoints/best.ckpt
   mean:
-    evaluation_output: /backup01/caiwang/DVM/runs/fug_signed_v1/evaluation/val/mean
+    evaluation_output: /backup01/caiwang/DVM/runs/tip_baseline/evaluation/val/mean
   tip_direct:
-    evaluation_output: /backup01/caiwang/DVM/runs/fug_signed_v1/evaluation/val/tip_direct
-  fug_frozen:
-    output: /backup01/caiwang/DVM/runs/fug_signed_v1/fug_frozen
-    evaluation_output: /backup01/caiwang/DVM/runs/fug_signed_v1/evaluation/val/fug_frozen
-    # 两阶段：先让表格专家收敛（门控冻结、beta 恒为 0），再训练门控。
-    # 阶段一若沿用 val/mtr 选模，该指标被冻结的 TIP 主导、几乎不反映表格头进展，
-    # 会在专家仍快速下降时触发早停；这一点在 signed_fug_v1 的日志里已经出现。
-    # 删掉整段 stages 即回到单阶段行为（与旧 checkpoint 的训练方式一致）。
-    stages:
-      - name: tabular
-        epochs: 120
-        monitor: val/tabular
-        patience: 20
-      - name: gate
-        epochs: 100
-        monitor: val/mtr
-        patience: 10
-
-# 新版 FUG 分专家评测、系数分布和逐字段误差分析。
-diagnostics:
-  output: /backup01/caiwang/DVM/runs/fug_signed_v1/diagnostics/val/fug_frozen
+    evaluation_output: /backup01/caiwang/DVM/runs/tip_baseline/evaluation/val/tip_direct
