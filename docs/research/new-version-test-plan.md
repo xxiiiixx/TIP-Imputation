@@ -75,7 +75,12 @@ python tools/oracle_beta.py --selftest          # 先跑数学自检，不需要
 python tools/oracle_beta.py --config configs/dvm.yaml
 ```
 
-脚本只做前向（不需要重新训练），逐字段给出最优 beta 与该 beta 下的损失，并报告两专家误差相关系数 `error_corr`。数值字段用闭式解 `beta* = -Σ(e·d)/Σ(d²)`（`e=b−y`、`d=a−b`），类别字段用网格扫描。
+脚本只做前向（不需要重新训练），逐字段给出最优 beta 与该 beta 下的损失。数值字段用闭式解 `beta* = -Σ(e·d)/Σ(d²)`（`e=b−y`、`d=a−b`），类别字段用网格扫描。
+
+除最优 beta 外，脚本还回答两个"为什么"：
+
+1. **数值字段的收益为什么这么小？** 输出 `error_corr`、`σa/σb`、`bias_b/σb`，以及 `theory_relative_change`——即误差无偏、联合高斯时凸组合的理论上界 `-(σb²−ρσaσb)² / (σb²(σa²+σb²−2ρσaσb))`。**观测降幅明显小于理论降幅**时，说明专家存在系数组合无法消除的系统偏差，而不是"误差相关度高"。
+2. **类别字段的收益是不是温度效应？** 融合式在 a、b 方向接近时退化为 `(1+beta)·b`，等价于缩放 logit 尺度。脚本额外扫一遍纯温度缩放 `s∈[0.5,2.5]`，给出 `temperature_explains_ratio`（温度能复现多少比例的分组收益）与 `accuracy_change`（argmax 命中率变化）。**该比值接近 100% 而 Accuracy 不动**，就说明降的是 NLL 校准，不是融合。
 
 **输出目录**：`/backup01/caiwang/DVM/runs/fug_signed_v1/diagnostics/val/oracle_beta/` → `oracle_beta_by_field.csv`、`oracle_beta.md`、`oracle_beta.json`
 
@@ -83,8 +88,11 @@ python tools/oracle_beta.py --config configs/dvm.yaml
 
 | oracle 结果 | 诊断 | 后续 |
 |---|---|---|
-| `beta_oracle ≈ 0` 且 `relative_change ≈ 0` | 两专家误差强相关（看 `error_corr`），没有互补信息 | 方法设定问题，封印融合路线 |
+| `beta_oracle ≈ 0` 且 `relative_change ≈ 0` | 无互补信息，或偏差主导（看 `bias_b/σb` 与理论降幅的差距） | 方法设定问题，封印融合路线 |
 | `relative_change` 明显为负而学到 beta ≈ 0 | 有空间，门控没学到 | 优化/容量/选模问题，可修 |
+| 类别 `temperature_explains_ratio` ≈ 100% | NLL 收益来自 logit 尺度而非信息 | 该字段不能作为融合有效的证据 |
+
+注意一个容易搞反的量：**低相关不等于高收益**。若 σa ≫ σb，即使 ρ→0，可提取的相对降幅也只有 σb²/σa² 量级。判收益一律看 `relative_change` 与 `theory_relative_change`，不要只看 `error_corr`。
 
 这项比继续调训练超参可靠得多：它给出**理想门控下的性能上界**，先确定上界值不值得追。
 

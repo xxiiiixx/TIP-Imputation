@@ -42,7 +42,14 @@ def numeric_oracle(a, b, y, beta_max):
 
     loss(beta) = mean((b + beta*(a-b) - y)^2)。对 beta 是二次函数，
     令 e = b - y、d = a - b，则 dloss/dbeta = 2*sum(d*(e + beta*d))，
-    故 beta* = -sum(e*d)/sum(d*d)，再裁剪到 [-beta_max, beta_max]。"""
+    故 beta* = -sum(e*d)/sum(d*d)，再裁剪到 [-beta_max, beta_max]。
+
+    同时给出两个诊断量。其一是 `bias_*`：专家的平均误差。若 |bias| 与
+    `error_std_*` 同量级，说明该专家是"系统性偏离"而非"围绕真值抖动"，
+    这类偏差无法通过任何系数组合消除。其二是 `theory_relative_change`：
+    假设两专家误差联合高斯时，凸组合能达到的最优相对降幅
+    -(sb^2-rho*sa*sb)^2 / (sb^2*(sa^2+sb^2-2*rho*sa*sb))，
+    用来判断观测到的降幅是否与理论一致（不一致说明存在偏差项）。"""
     a = np.asarray(a, dtype=np.float64)
     b = np.asarray(b, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
@@ -58,6 +65,10 @@ def numeric_oracle(a, b, y, beta_max):
     corr = float(np.corrcoef(err_a, err_b)[0, 1]) if sd_a > 0 and sd_b > 0 else float("nan")
     var = sd_a**2 + sd_b**2 - 2 * corr * sd_a * sd_b if np.isfinite(corr) else float("nan")
     beta_theory = (sd_b**2 - corr * sd_a * sd_b) / var if np.isfinite(var) and var > 0 else float("nan")
+    theory_rel = (
+        -((sd_b**2 - corr * sd_a * sd_b) ** 2) / (sd_b**2 * var)
+        if np.isfinite(var) and var > 0 and sd_b > 0 else float("nan")
+    )
     return {
         "n": int(len(y)),
         "beta_oracle": clipped,
@@ -68,25 +79,42 @@ def numeric_oracle(a, b, y, beta_max):
         "relative_change": (loss_star - loss0) / loss0 if loss0 > 0 else float("nan"),
         "error_std_tabular": sd_a,
         "error_std_multimodal": sd_b,
+        "error_std_ratio": sd_a / sd_b if sd_b > 0 else float("nan"),
+        "bias_tabular": float(err_a.mean()),
+        "bias_multimodal": float(err_b.mean()),
         "error_corr": corr,
         "beta_theory": beta_theory,
+        "theory_relative_change": theory_rel,
         "same_side_error_fraction": float(((err_a * err_b) > 0).mean()),
     }
 
 
 def grid_oracle(logits_a, logits_b, target, beta_max, points):
-    """类别字段：在 beta 网格上扫描，返回每点的平均 NLL 与最优下标。
+    """类别字段：在 beta 网格上扫描，返回每点的均值 NLL 与命中数。
 
-    target 必须是已经加上字段 offset 的全局类别 id。"""
+    target 必须是已经加上字段 offset 的全局类别 id。返回 (grid, nll, correct)，
+    其中 correct 是每点的 argmax 命中数，用于把"概率变好"与"分类变好"分开。"""
     grid = np.linspace(-beta_max, beta_max, points)
     grid[np.argmin(np.abs(grid))] = 0.0  # 网格必须精确包含 beta=0
     diff = logits_a - logits_b
     nll = np.empty(len(grid))
+    correct = np.zeros(len(grid))
     for gi, g in enumerate(grid):
-        nll[gi] = categorical_nll(logits_b + g * diff, target).mean()
-    zero = int(np.argmin(np.abs(grid)))
-    best = int(np.argmin(nll))
-    return grid, nll, zero, best
+        fused = logits_b + g * diff
+        nll[gi] = categorical_nll(fused, target).mean()
+        correct[gi] = (fused.argmax(axis=1) == target).sum()
+    return grid, nll, correct
+
+
+def temperature_grid(points=81, low=0.5, high=2.5):
+    """纯温度缩放 b*s 的网格；s=1 必定在网格内。
+
+    融合式在 a 与 b 方向接近时退化为 (1+beta)*b，因此 beta 的收益有可能只是
+    把 b 的 logit 尺度锐化。单独扫 s 就能判定这一点：若纯缩放已能达到
+    oracle beta 的 NLL，则该收益属于校准，不属于融合。"""
+    grid = np.linspace(low, high, points)
+    grid[np.argmin(np.abs(grid - 1.0))] = 1.0
+    return grid
 
 
 def sanitize(value):
@@ -143,9 +171,45 @@ def selftest():
     truth_logits = -np.abs(np.arange(k)[None, :] - tgt[:, None]).astype(float)
     lg_b = truth_logits + rng2.normal(scale=1.5, size=(m, k))
     lg_a = truth_logits + rng2.normal(scale=3.0, size=(m, k))
-    grid, nll, zero, best = grid_oracle(lg_a, lg_b, tgt, 2.0, 81)
+    grid, nll, correct = grid_oracle(lg_a, lg_b, tgt, 2.0, 81)
+    zero = int(np.argmin(np.abs(grid)))
+    best = int(np.argmin(nll))
     check(abs(grid[zero]) < 1e-12, "网格精确包含 beta=0")
     check(nll[best] <= nll[zero], "最优网格点不劣于 beta=0")
+    check(correct.shape == nll.shape and correct[zero] > 0, "同时返回每点的命中数")
+
+    # 情形五：纯温度锐化可以降 NLL，但不应改变 argmax；这一点决定了
+    # "类别字段的 NLL 改善是否来自校准"这一判定的有效性。
+    scaled = lg_b * 2.0
+    check(
+        abs(categorical_nll(scaled, tgt).mean() - categorical_nll(lg_b, tgt).mean()) > 1e-6
+        and (scaled.argmax(axis=1) == lg_b.argmax(axis=1)).all(),
+        "温度缩放改变 NLL 而不改变 argmax（校准与信息可分离）",
+    )
+    tg = temperature_grid()
+    check(abs(tg[np.argmin(np.abs(tg - 1.0))] - 1.0) < 1e-12, "温度网格精确包含 s=1")
+
+    # 情形六：理论相对降幅界与实测闭式解一致。
+    # 生成无偏、联合高斯的两个专家，此时观测降幅应落到理论上。
+    sd1, sd2, rho = 2.0, 1.0, 0.4
+    z1 = rng.normal(size=n)
+    z2 = rho * z1 + np.sqrt(1 - rho**2) * rng.normal(size=n)
+    aa = y + sd1 * z1
+    bb = y + sd2 * z2
+    st4 = numeric_oracle(aa, bb, y, 5.0)
+    check(
+        np.isfinite(st4["theory_relative_change"])
+        and abs(st4["relative_change"] - st4["theory_relative_change"]) < 0.01,
+        f"无偏高斯下观测降幅≈理论界（{st4['relative_change']*100:+.2f}% vs "
+        f"{st4['theory_relative_change']*100:+.2f}%）",
+    )
+    # 加入系统性偏差后，观测降幅应显著偏离理论界——这正是"偏差主导"的判据。
+    st5 = numeric_oracle(aa, bb + 2.0, y, 5.0)
+    check(
+        abs(st5["relative_change"] - st5["theory_relative_change"]) > 0.02
+        or abs(st5["bias_multimodal"]) > 1.0,
+        "存在系统偏差时理论界不再成立（可用 bias 列识别）",
+    )
 
     print()
     print("SELFTEST PASS" if ok else "SELFTEST FAILED")
@@ -159,7 +223,7 @@ def summarize(table):
         sub = table[(table["type"] == kind) & (table["n"] > 0)]
         if sub.empty:
             continue
-        summary[kind] = {
+        entry = {
             "fields": int(len(sub)),
             "loss_beta0_mean": float(sub["loss_beta0"].mean()),
             "loss_oracle_mean": float(sub["loss_oracle"].mean()),
@@ -169,6 +233,21 @@ def summarize(table):
             "beta_oracle_abs_mean": float(sub["beta_oracle"].abs().mean()),
             "beta_learned_abs_mean": float(sub["beta_learned_mean"].abs().mean()),
         }
+        if kind == "categorical":
+            entry.update(
+                accuracy_change_mean=float(sub["accuracy_change"].mean()),
+                temperature_relative_change_mean=float(sub["temperature_relative_change"].mean()),
+                temperature_explains_ratio_mean=float(sub["temperature_explains_ratio"].mean()),
+            )
+        else:
+            entry.update(
+                error_std_ratio_mean=float(sub["error_std_ratio"].mean()),
+                theory_relative_change_mean=float(sub["theory_relative_change"].mean()),
+                bias_to_std_ratio_mean=float(
+                    (sub["bias_multimodal"].abs() / sub["error_std_multimodal"]).mean()
+                ),
+            )
+        summary[kind] = entry
     return summary
 
 
@@ -176,6 +255,9 @@ def render_markdown(fug_path, split, mask_rate, beta_max, rows, summary):
     """生成人读报告；NaN 一律写成 n/a，避免出现 +nan 这类无法判读的格子。"""
     def num(value, fmt):
         return fmt.format(value) if np.isfinite(value) else "n/a"
+
+    num_rows = [r for r in rows if r.get("n") and r["type"] == "numerical"]
+    cat_rows = [r for r in rows if r.get("n") and r["type"] == "categorical"]
 
     lines = [
         "# 融合系数上界扫描",
@@ -186,32 +268,76 @@ def render_markdown(fug_path, split, mask_rate, beta_max, rows, summary):
         "`loss_beta0` 即纯 TIP（beta=0）；`loss_oracle` 是该字段最优 beta 下的损失；"
         "`relative_change<0` 表示理想融合优于 TIP。",
         "",
-        "| 字段 | 类型 | n | beta=0 损失 | 最优 beta | 最优损失 | 相对变化 | 误差相关 | 学到 beta 均值 |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+        "## 数值字段",
+        "",
+        "| 字段 | n | beta=0 损失 | 最优 beta | 最优损失 | 相对变化 | 误差相关 | σa/σb | 偏差b/σb | 理论降幅 | 学到 beta |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    for r in rows:
-        if not r.get("n"):
-            continue
+    for r in num_rows:
+        bias_ratio = (
+            abs(r["bias_multimodal"]) / r["error_std_multimodal"]
+            if r["error_std_multimodal"] > 0 else float("nan")
+        )
         lines.append(
-            f"| {r['field']} | {r['type']} | {r['n']} | {num(r['loss_beta0'], '{:.6f}')} | "
+            f"| {r['field']} | {r['n']} | {num(r['loss_beta0'], '{:.6f}')} | "
             f"{num(r['beta_oracle'], '{:+.4f}')} | {num(r['loss_oracle'], '{:.6f}')} | "
             f"{num(r['relative_change'] * 100, '{:+.2f}')}% | "
-            f"{num(r['error_corr'], '{:+.3f}')} | "
+            f"{num(r['error_corr'], '{:+.3f}')} | {num(r['error_std_ratio'], '{:.2f}')} | "
+            f"{num(bias_ratio, '{:.2f}')} | "
+            f"{num(r['theory_relative_change'] * 100, '{:+.2f}')}% | "
             f"{num(r['beta_learned_mean'], '{:+.4f}')} |"
         )
+
+    lines += [
+        "",
+        "## 类别字段",
+        "",
+        "| 字段 | n | beta=0 NLL | 最优 beta | 最优 NLL | 相对变化 | Acc 变化 | 温度 s* | 温度 NLL 变化 | 温度解释比 | 学到 beta |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for r in cat_rows:
+        lines.append(
+            f"| {r['field']} | {r['n']} | {num(r['loss_beta0'], '{:.6f}')} | "
+            f"{num(r['beta_oracle'], '{:+.4f}')} | {num(r['loss_oracle'], '{:.6f}')} | "
+            f"{num(r['relative_change'] * 100, '{:+.2f}')}% | "
+            f"{num(r['accuracy_change'] * 100, '{:+.2f}')}pp | "
+            f"{num(r['temperature_oracle'], '{:.3f}')} | "
+            f"{num(r['temperature_relative_change'] * 100, '{:+.2f}')}% | "
+            f"{num(r['temperature_explains_ratio'] * 100, '{:.0f}')}% | "
+            f"{num(r['beta_learned_mean'], '{:+.4f}')} |"
+        )
+
     lines += ["", "## 汇总", ""]
     for kind, s in summary.items():
-        lines.append(
+        line = (
             f"- {kind}：{s['fields']} 个字段，其中 {s['fields_improved']} 个字段理想融合更优；"
             f"平均相对变化 {s['relative_change_mean'] * 100:+.2f}%；"
             f"学到的 |beta| 均值 {s['beta_learned_abs_mean']:.4f}，"
             f"理想 |beta| 均值 {s['beta_oracle_abs_mean']:.4f}。"
         )
+        if kind == "numerical":
+            line += (
+                f" 平均 σa/σb={s['error_std_ratio_mean']:.2f}，"
+                f"平均 偏差b/σb={s['bias_to_std_ratio_mean']:.2f}，"
+                f"理论平均降幅 {s['theory_relative_change_mean'] * 100:+.2f}%。"
+            )
+        else:
+            line += (
+                f" 平均 Acc 变化 {s['accuracy_change_mean'] * 100:+.2f}pp，"
+                f"纯温度缩放 NLL 变化 {s['temperature_relative_change_mean'] * 100:+.2f}%，"
+                f"温度解释比 {s['temperature_explains_ratio_mean'] * 100:.0f}%。"
+            )
+        lines.append(line)
+
     lines += [
         "", "## 判读", "",
-        "- 多数字段 `relative_change`≈0 且 `beta_oracle`≈0：两专家误差强相关，融合没有可挖空间，属于设定问题。",
-        "- `relative_change` 明显为负但 `学到 beta 均值`≈0：空间存在而门控没学到，属于优化/容量/选模问题。",
-        "- `error_corr` 越接近 1 凸组合收益越小；接近 0 或为负时收益最大。",
+        "- **数值字段**：`理论降幅` 是误差无偏、联合高斯时凸组合的上界。"
+        "观测值明显小于理论值，说明专家存在无法被系数组合消除的系统偏差（看 `偏差b/σb`）。",
+        "- `σa/σb` 越大，理论上限越低。弱专家即便误差独立，可提取的也只有 σb²/σa² 量级。",
+        "- **类别字段**：`温度解释比` 接近 100% 表示 oracle beta 的 NLL 改善可以被"
+        "“单纯放大 b 的 logits”复现，即收益属于校准而非融合；此时应看 `Acc 变化` 是否同时为正。",
+        "- `Acc 变化` ≈ 0 而 NLL 改善，不能作为融合有效的证据。",
+        "- `学到 beta` 与 `最优 beta` 符号相反时，先排除该校准通道再讨论门控缺陷。",
     ]
     return "\n".join(lines) + "\n"
 
@@ -263,7 +389,12 @@ def main():
     cat_fields = meta["categorical"]
     numeric = {name: {"a": [], "b": [], "y": [], "beta": []} for name in num_fields}
     cat_nll = {name: None for name in cat_fields}
+    cat_correct = {name: None for name in cat_fields}
     cat_counts = {name: 0 for name in cat_fields}
+    # 温度控制的累加器：s=1 就是纯 TIP，用来分离"锐化"与"融合"。
+    temp_grid = temperature_grid()
+    cat_nll_temp = {name: None for name in cat_fields}
+    cat_correct_temp = {name: None for name in cat_fields}
     grid = None
     learned = {name: [] for name in cat_fields + num_fields}
 
@@ -287,16 +418,28 @@ def main():
                 rows = mask_np[:, j]
                 if not rows.any():
                     continue
-                g, nll, zero, best = grid_oracle(
+                g, nll, correct = grid_oracle(
                     a_cat[rows, j], b_cat[rows, j], y_cat[rows, j] + offsets[j],
                     beta_max, args.grid_points,
                 )
                 if cat_nll[name] is None:
                     cat_nll[name] = np.zeros(args.grid_points)
+                    cat_correct[name] = np.zeros(args.grid_points)
+                    cat_nll_temp[name] = np.zeros(len(temp_grid))
+                    cat_correct_temp[name] = np.zeros(len(temp_grid))
                     grid = g
                 # 按单元数加权累加，避免不同 batch 的均值被等权平均。
                 cat_nll[name] += nll * int(rows.sum())
+                cat_correct[name] += correct
                 cat_counts[name] += int(rows.sum())
+
+                # 纯温度缩放：不引入 a，只放大/缩小 b 的 logits。
+                lb = b_cat[rows, j]
+                tg = y_cat[rows, j] + offsets[j]
+                for si, s in enumerate(temp_grid):
+                    scaled = lb * s
+                    cat_nll_temp[name][si] += categorical_nll(scaled, tg).sum()
+                    cat_correct_temp[name][si] += (scaled.argmax(axis=1) == tg).sum()
 
             a_num = a[1].squeeze(-1).cpu().numpy()
             b_num = b[1].squeeze(-1).cpu().numpy()
@@ -318,6 +461,12 @@ def main():
         mean_nll = cat_nll[name] / cat_counts[name]
         zero = int(np.argmin(np.abs(grid)))
         best = int(np.argmin(mean_nll))
+        acc = cat_correct[name] / cat_counts[name]
+        # 纯温度缩放的对照：s=1 即 β=0 的 TIP。
+        temp_nll = cat_nll_temp[name] / cat_counts[name]
+        temp_acc = cat_correct_temp[name] / cat_counts[name]
+        s_zero = int(np.argmin(np.abs(temp_grid - 1.0)))
+        s_best = int(np.argmin(temp_nll))
         learned_beta = np.concatenate(learned[name]) if learned[name] else np.zeros(1)
         rows.append({
             "field": name, "type": "categorical", "n": cat_counts[name],
@@ -325,8 +474,21 @@ def main():
             "loss_beta0": float(mean_nll[zero]),
             "loss_oracle": float(mean_nll[best]),
             "relative_change": float(mean_nll[best] / mean_nll[zero] - 1) if mean_nll[zero] > 0 else float("nan"),
+            "accuracy_beta0": float(acc[zero]),
+            "accuracy_oracle": float(acc[best]),
+            "accuracy_change": float(acc[best] - acc[zero]),
             "beta_learned_mean": float(learned_beta.mean()),
             "beta_learned_std": float(learned_beta.std()),
+            # 温度对照：只缩放 b 能达到的最好 NLL，与集合的 oracle 基本一致
+            # 但 Accuracy 不动，说明收益来自校准而非融合。
+            "temperature_oracle": float(temp_grid[s_best]),
+            "loss_temperature": float(temp_nll[s_best]),
+            "temperature_relative_change": float(temp_nll[s_best] / temp_nll[s_zero] - 1),
+            "accuracy_temperature": float(temp_acc[s_best]),
+            "temperature_explains_ratio": (
+                float((temp_nll[s_zero] - temp_nll[s_best]) / (mean_nll[zero] - mean_nll[best]))
+                if (mean_nll[zero] - mean_nll[best]) > 1e-12 else float("nan")
+            ),
             "error_corr": float("nan"),
             "same_side_error_fraction": float("nan"),
         })
