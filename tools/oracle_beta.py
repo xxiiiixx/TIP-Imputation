@@ -15,10 +15,14 @@ beta 无闭式解，用网格扫描。两者都只在"人工遮盖且有真值"�
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+# 直接以脚本方式运行时 sys.path[0] 是 tools/，需要把仓库根加进来才能 import common/data。
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 def categorical_nll(logits, target):
