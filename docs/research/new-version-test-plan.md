@@ -66,6 +66,28 @@ python diagnose_fug.py --config configs/dvm.yaml
 
 **第 4 项最容易被忽略，但信息量最高**：如果 beta 的均值和分位数全部贴着 0，说明门控在 100 个 epoch 里没有学到东西，那"没退化"只是"没生效"，不能读成"新版解决了问题"。反过来，如果 beta 大面积落在负值或大于 1 的区域而指标仍然变差，那才是真正的失效信号。
 
+## 5b. 判不动时补第六个数字：oracle beta 上界
+
+如果第 4 项显示学到 beta ≈ 0，仅凭日志无法区分两种完全不同的原因：**（a）融合没有可挖的空间**，还是**（b）空间存在但门控没学到**。这两者的后续处理完全相反，必须分开。
+
+```bash
+python tools/oracle_beta.py --selftest          # 先跑数学自检，不需要数据
+python tools/oracle_beta.py --config configs/dvm.yaml
+```
+
+脚本只做前向（不需要重新训练），逐字段给出最优 beta 与该 beta 下的损失，并报告两专家误差相关系数 `error_corr`。数值字段用闭式解 `beta* = -Σ(e·d)/Σ(d²)`（`e=b−y`、`d=a−b`），类别字段用网格扫描。
+
+**输出目录**：`/backup01/caiwang/DVM/runs/fug_signed_v1/diagnostics/val/oracle_beta/` → `oracle_beta_by_field.csv`、`oracle_beta.md`、`oracle_beta.json`
+
+判读方式：
+
+| oracle 结果 | 诊断 | 后续 |
+|---|---|---|
+| `beta_oracle ≈ 0` 且 `relative_change ≈ 0` | 两专家误差强相关（看 `error_corr`），没有互补信息 | 方法设定问题，封印融合路线 |
+| `relative_change` 明显为负而学到 beta ≈ 0 | 有空间，门控没学到 | 优化/容量/选模问题，可修 |
+
+这项比继续调训练超参可靠得多：它给出**理想门控下的性能上界**，先确定上界值不值得追。
+
 ## 6. 三种结果分别意味着什么
 
 | 观测 | 含义 | 下一步 |
