@@ -158,6 +158,24 @@ def main():
     check(any(q.grad is not None and bool(q.grad.abs().sum() > 0) for q in model.tab_head.parameters()),
           "表格头收到重建梯度", failures)
 
+    print("[8] 两阶段：阶段一冻结门控，beta 恒为 0，融合严格等于 TIP")
+    model.zero_grad(set_to_none=True)
+    model.set_stage("tabular")
+    check(all(not q.requires_grad for q in model.cat_gate.parameters())
+          and all(not q.requires_grad for q in model.num_gate.parameters()),
+          "set_stage('tabular') 冻结两个门控", failures)
+    check(all(q.requires_grad for q in model.tab_head.parameters()),
+          "set_stage('tabular') 保留表格头可训练", failures)
+    with torch.no_grad():
+        a1, b1, beta1 = model.experts(batch["image"], batch["input"], batch["missing"])
+        check(bool((beta1 == 0).all()), "阶段一 beta 恒为 0", failures)
+    # 门控被冻结时，融合项的梯度仍然流经 beta 的公式但不进入门控参数；
+    # 表格头只靠辅助项更新，这一点由 [7] 的辅助项梯度保证。
+    model.set_stage("gate")
+    check(all(q.requires_grad for q in model.cat_gate.parameters())
+          and all(q.requires_grad for q in model.num_gate.parameters()),
+          "set_stage('gate') 恢复门控可训练", failures)
+
     print()
     if failures:
         print(f"FAILED: {len(failures)} 项未通过")

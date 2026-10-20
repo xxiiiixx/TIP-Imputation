@@ -36,7 +36,27 @@ class FrozenGatedTIP(TIP):
         hidden = cfg["gate"]["hidden_dims"]
         self.cat_gate = make_gate(3 * d + 1 + 2 * sum(cards), hidden)
         self.num_gate = make_gate(3 * d + 4, hidden)
+        # 默认单阶段行为：表格头与门控同时可训练（与既有 checkpoint 兼容）。
+        self.stage_name = "gate"
         self.train(self.training)
+
+    def set_stage(self, name):
+        """切换两阶段训练的状态。
+
+        "tabular"：只训练表格头，门控参数冻结在零初始化处，因此 beta 恒为 0，
+        融合预测严格等于 TIP；监控量应为 val/tabular。
+        "gate"：表格头与门控共同训练，监控量应为 val/mtr。
+
+        冻结门控而不是删除它，是为了让阶段二的 beta 从 0 起步，避免阶段一
+        用一个尚未收敛的专家污染融合。
+        """
+        if name not in ("tabular", "gate"):
+            raise ValueError(f"Unknown stage: {name}")
+        self.stage_name = name
+        for module in (self.cat_gate, self.num_gate):
+            for p in module.parameters():
+                p.requires_grad = name == "gate"
+        return self
 
     def train(self, mode=True):
         """训练新增模块时，原 TIP 仍为 eval，固定 BN 统计及 Dropout 行为。"""
@@ -84,6 +104,9 @@ class FrozenGatedTIP(TIP):
 
         不再使用专家误差差值的 sigmoid/BCE 软标签。beta=0 的初始阶段，
         表格辅助项仍提供梯度；分类和数值沿用 TIP 的分类型归约及损失公式。
+
+        阶段一（tabular）门控被冻结，beta 恒为 0，rec 即 TIP 自身的损失，
+        只有表格辅助项产生梯度；此时 val/mtr 是常数，选模必须改用 val/tabular。
         """
         a, b, beta = self.experts(batch["image"], batch["input"], batch["missing"])
         args = batch["target"], batch["mask"], self.encoder_tabular.cat_offsets

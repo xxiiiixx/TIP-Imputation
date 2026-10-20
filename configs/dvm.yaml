@@ -110,6 +110,19 @@ experiments:
   fug_frozen:
     output: /backup01/caiwang/DVM/runs/fug_signed_v1/fug_frozen
     evaluation_output: /backup01/caiwang/DVM/runs/fug_signed_v1/evaluation/val/fug_frozen
+    # 两阶段：先让表格专家收敛（门控冻结、beta 恒为 0），再训练门控。
+    # 阶段一若沿用 val/mtr 选模，该指标被冻结的 TIP 主导、几乎不反映表格头进展，
+    # 会在专家仍快速下降时触发早停；这一点在 signed_fug_v1 的日志里已经出现。
+    # 删掉整段 stages 即回到单阶段行为（与旧 checkpoint 的训练方式一致）。
+    stages:
+      - name: tabular
+        epochs: 120
+        monitor: val/tabular
+        patience: 20
+      - name: gate
+        epochs: 100
+        monitor: val/mtr
+        patience: 10
 
 # 新版 FUG 分专家评测、系数分布和逐字段误差分析。
 diagnostics:

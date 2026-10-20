@@ -28,7 +28,12 @@ def read_config(path, experiment=None):
         ev["checkpoint"] = None if experiment == "mean" else plan["pretrained_checkpoint"]
         if experiment == "fug_frozen":
             cfg["output"] = run["output"]
-            ev["checkpoint"] = str(Path(run["output"]) / "checkpoints" / "best.ckpt")
+            # 两阶段训练的各阶段输出、轮数与监控指标；缺省时不启用。
+            cfg["fug_stages"] = run.get("stages")
+            # 两阶段时各阶段写自己的 checkpoints_<stage>/，评测应读最后一个阶段。
+            final = cfg["fug_stages"][-1]["name"] if cfg["fug_stages"] else None
+            sub = f"checkpoints_{final}" if final else "checkpoints"
+            ev["checkpoint"] = str(Path(run["output"]) / sub / "best.ckpt")
         cfg["optim"] = copy.deepcopy(cfg["adaptation"]["optim"])
         cfg["trainer"]["max_epochs"] = cfg["adaptation"]["max_epochs"]
         cfg["early_stopping"] = copy.deepcopy(cfg["adaptation"]["early_stopping"])
