@@ -51,7 +51,7 @@
 
 理由分三层：
 
-1. **在"表格-图像预训练"这条线上没有。** 用 arXiv API 检索 `abs:"tabular" AND abs:"image" AND abs:"pre-training"`（cs.CV）共 16 条命中，绝大多数是"表格结构识别"（把表格当图像解析）或"把 ViT 迁到纯表格"，真正做"表格 + 图像联合预训练"的只有 TIP 本体（[arXiv:2407.07582](https://arxiv.org/abs/2407.07582)，ECCV 2024）这一条。TIP 的 ITC 用行级 `arange` 标签、ITM 的困难负样本按批内 ITC 相似度采样（见 `docs/findings/pairing-evidence.md` 的代码核查），而官方主配置 `*_all_views` 让同一 `Adv_ID` 的多张视角图各占一行、共享同一行表格特征（DVM-CAR 数据集本身：[arXiv:2109.00881](https://arxiv.org/abs/2109.00881)，IEEE BigData 2022）——也就是说**同一条广告的其它视角既是 ITC 的假负样本，又因为相似度高而更容易被抽成 ITM 的困难负样本**。这一点在检索到的文献里没有任何一篇讨论过。
+1. **在"表格-图像预训练"这条线上没有。** 用 arXiv API 检索 `abs:"tabular" AND abs:"image" AND abs:"pre-training"`（cs.CV）共 16 条命中，绝大多数是"表格结构识别"（把表格当图像解析）或"把 ViT 迁到纯表格"，真正做"表格 + 图像联合预训练"的只有 TIP 本体（[arXiv:2407.07582](https://arxiv.org/abs/2407.07582)，ECCV 2024）这一条。TIP 的 ITC 用行级 `arange` 标签、ITM 的困难负样本按批内 ITC 相似度采样（见 `docs/findings/pairing-evidence.md` 的代码核查），所以**只要样本是一表多图，同一条广告的其它视角就既是 ITC 的假负样本，又因为相似度高而更容易被抽成 ITM 的困难负样本**。需要与正文结论一起读的一点：官方 DVM 预处理已按 `Adv_ID` 去重（k=1，见 `pairing-evidence.md` 第 2 节；`_all_views` 只是"不限视角"的文件名后缀），因此这条机制在官方训练里不触发，只在 k>1 的数据上成立；DVM-CAR 数据集本身见 [arXiv:2109.00881](https://arxiv.org/abs/2109.00881)（IEEE BigData 2022）。这一点在检索到的文献里没有任何一篇讨论过。
 
 2. **邻接工作只各占一半。** 有"多正样本目标"的（SupCon、MIL-NCE、multi-positive dense retrieval）都不涉及表格，也不涉及"分组 id 决定正样本集"；有"表格 + 图像对比预训练"的（M5Product，以及 TIP 自己）都停在样本级一对一；处理"同型假负样本问题"的（MAFA、GloFND、NCR）都面向网络图文或纯视觉，解法是"挖出假负样本再转正/降权"，而不是"利用一条记录天然携带的多视图结构"。MIL-NCE 是唯一在结构上一一对应的（一对多 + max over positives），但领域是视频-文本、且它的多实例来自时间片段而非"同一实体的多视角"。
 

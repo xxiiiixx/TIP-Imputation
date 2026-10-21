@@ -42,7 +42,7 @@
 
 - 官方 `utils/clip_loss.py`:`labels = torch.arange(len(out0), device=out0.device)`,`forward(self, out0, out1, indices=None)` 的第三个参数**函数体从未引用**。`TipModel3Loss.py` 里 `self.criterion_train_itc(z0, z1, y)` 确实把 `y` 传了进去,但落地无效——所谓「官方支持传入行标签」只是接口残留。
 - 本地同型实现在 `models/losses.py:7-13`,`labels = torch.arange(len(image))`。
-- ITM:`models/losses.py:43-52` 用 `wt = (logits.softmax(1) + 1e-4).fill_diagonal_(0)` 后 `multinomial` 采困难负样本,`models/tip.py:57-66` 标签为 `cat([ones(B), zeros(2B)])`——同记录图会被优先采成负样本。
+- ITM:`models/losses.py:43-52` 用 `wt = (logits.softmax(1) + 1e-4).fill_diagonal_(0)` 后 `multinomial` 采困难负样本,`models/tip.py:57-66` 标签为 `cat([ones(B), zeros(2B)])`——若 batch 内有同记录的图,它们会因相似度高而被优先采成负样本;官方 k=1 数据里没有这种行,故不触发。
 - 但官方数据 k=1(见第 1 条),batch 内不存在同记录的第二张图,机制无实例。
 
 **结论**:实现层面支持(确实是行级一对一、且困难负采样会优先抓同组),数据层面无对象。这也是为什么本地/官方都「看不到」该现象。
