@@ -80,7 +80,12 @@ def encode(model, dataset, deps, device, limit, batch_size, workers, torch):
         for batch in loader:
             image = batch["image"].to(device)
             zi, f = model.image(image)
-            t = model.encoder_tabular(batch["input"].to(device), batch["missing"].to(device), batch["missing"].to(device))
+            # 探针要用"完整观测的表格"，所以只按天然缺失遮挡，不施加人工 mask，
+            # 否则编码器看到的是被评测协议挖空 30% 的表格，会低估表格侧上限。
+            nat = batch["natural"].to(device)
+            values = batch["target"].to(device).clone()
+            values[nat] = 0
+            t = model.encoder_tabular(values, nat, nat)
             zt = model.projector_tabular(t[:, 0])
             tab.append(torch.cat([zt, t[:, 0]], dim=1).float().cpu().numpy())
             img.append(torch.cat([zi, f.mean((2, 3))], dim=1).float().cpu().numpy())
