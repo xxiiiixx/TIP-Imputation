@@ -79,7 +79,9 @@ def main():
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
     if a.json:
-        Path(a.json).write_text(json.dumps(report, indent=2, ensure_ascii=False))
+        Path(a.json).write_text(
+            json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
     print("ALL OK")
 
 

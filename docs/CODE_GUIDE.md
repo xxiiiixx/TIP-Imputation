@@ -4,11 +4,11 @@
 
 | 顺序 | 文件 / 主要函数 | 负责什么 |
 |---|---|---|
-| 1 | `configs/dvm.yaml` | 所有路径、两个评测实验、预训练超参 |
+| 1 | `configs/base.yaml` + `configs/dvm.yaml` / `configs/dvm_bag.yaml` | 共用超参在 base；两个子配置只写差异（路径、批大小、bag 开关），读取时深合并 |
 | 2 | `prepare.py`、`preprocess_dvm.ipynb` | CSV 关联、完整样本清洗、划分、训练集编码及图像索引 |
-| 3 | `data/dvm.py`：`DVMDataset.__getitem__` | 逐图读取、训练视图、三种 Mask 和输入/目标分离 |
+| 3 | `data/dvm.py`：`DVMDataset.__getitem__`；`data/dvm_bag.py` | 逐图读取、训练视图、三种 Mask 和输入/目标分离；bag 版按记录装袋，复用 `build_transforms` / `tabular_inputs` / `load_image` |
 | 4 | `models/blocks.py` | 特征 token、表格 Transformer、跨模态 Transformer、重建头 |
-| 5 | `models/tip.py`：`forward`、`pretrain_loss` | TIP 推理前向以及 ITC/ITM/MTR 预训练 |
+| 5 | `models/tip.py`：`forward`、`pretrain_loss`；`models/tip_bag.py` | TIP 推理前向以及 ITC/ITM/MTR 预训练；bag 版只改图像池化与 ITC 的样本粒度 |
 | 6 | `models/losses.py` | 每单元损失、按类别/数值分别归约、对比损失及 ITM 负采样 |
 | 7 | `common.py`、`train.py` | 配置解析、初始化/续训、Lightning 和 CSV 日志 |
 | 8 | `evaluate.py` | 统一 Mask 评测与 `mean` / `tip_direct` 两个参照 |

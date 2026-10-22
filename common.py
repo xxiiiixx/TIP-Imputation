@@ -3,15 +3,35 @@
 from pathlib import Path
 import copy
 import yaml
-from models.tip import TIP
 
 
 EXPERIMENTS = ("mean", "tip_direct")
 
 
+def _deep_merge(base, override):
+    """子配置覆盖父配置；dict 递归合并，其余类型整体替换。"""
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _load(path):
+    """读取 YAML；顶层 `base:` 指向同目录的父配置，先展开父配置再覆盖。"""
+    path = Path(path)
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    parent = cfg.pop("base", None)
+    if parent:
+        cfg = _deep_merge(_load(path.parent / parent), cfg)
+    return cfg
+
+
 def read_config(path):
-    """读取 YAML；顶层配置同时用于 TIP 预训练与两个评测实验。"""
-    cfg = yaml.safe_load(Path(path).read_text())
+    """读取 YAML（自动展开 base）；顶层配置同时用于 TIP 预训练与两个评测实验。"""
+    cfg = _load(path)
     if cfg["resume"] and cfg["init_checkpoint"]:
         raise ValueError("resume 与 init_checkpoint 只能设置一个。")
     if cfg["trainer"]["devices"] != 1:
@@ -49,6 +69,8 @@ def make_model(cfg, meta):
         from models.tip_bag import TIPBag
 
         return TIPBag(cfg, meta)
+    from models.tip import TIP
+
     return TIP(cfg, meta)
 
 

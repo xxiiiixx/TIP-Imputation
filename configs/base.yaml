@@ -1,21 +1,23 @@
+# 三个配置共用的部分；dvm.yaml（官方 1:1）与 dvm_bag.yaml（bag）只写差异。
+# 读取时由 common.read_config 深合并：子文件的同名键覆盖本文件。
+
 seed: 2022
-output: /backup01/caiwang/DVM/runs/tip_multi_v1      # 多图（P1）实验输出目录
 init_checkpoint: null              # 仅热启动权重，重新建立优化器
 resume: null                       # 恢复完整训练状态
+
 early_stopping:
   enabled: true
   monitor: val/mtr                 # best.ckpt 也使用此指标；可改为 val/loss
   patience: 50                     # 无显著改善的验证次数；当前每轮验证一次
   min_delta: 0.0001                # 早停要求绝对下降超过该值
+
 data:
-  root: /backup01/caiwang/DVM/dvm_multi_v1       # 多图数据集（与 v3 单图数据分开）
   image_root: /backup01/caiwang/DVM/resized_DVM
   image_size: 128
-  batch_size: 256
   num_workers: 10
   pin_memory: true
-  corruption_rate: 0.3
-  mask_rate: 0.5
+  corruption_rate: 0.3             # ITC 负样本的替换率（换成本字段训练集边缘分布）
+  mask_rate: 0.5                   # MTR 遮盖率
   augmentation_rate: 0.95
   crop_scale: [0.08, 1.0]
   color_jitter: 0.8
@@ -25,16 +27,16 @@ data:
   blur_kernel: 29
   blur_sigma: [0.1, 2.0]
   horizontal_probability: 0.5
-  val_seed: 2023
-  group_sampler: true              # 按 Adv_ID 组批：同一记录的多张图进同一 batch
+  val_seed: 2023                   # 验证集掩码的固定种子
+
 prepare:
   raw_root: /backup01/caiwang/DVM
   minimum_model_count: 100         # 按记录数筛选车型，与官方口径一致
   test_fraction: 0.5
   val_fraction_of_remainder: 0.2
   seed: 2022
-  multi_image: true                # 保留每条记录的多张图（去掉官方 drop_duplicates）
-  k_max: 4                         # 每条记录每轮最多取几张图；None = 全保留
+  # multi_image / k_max 只在 dvm_bag.yaml 里打开；缺省即官方 1:1。
+
 model:
   dim: 512
   tab_layers: 4
@@ -45,19 +47,22 @@ model:
   dropout: 0.0
   projection_dim: 128
   resnet_weights: none              # 官方默认：随机初始化、全部可训练
+
 loss:
   temperature: 0.1
-  itc_alpha: 0.5
+  itc_alpha: 0.5                    # 对称 InfoNCE 的图侧权重
   weights: [1.0, 1.0, 1.0]          # ITC、ITM、MTR；按权重之和归一化
+
 optim:
   lr: 0.0003
   weight_decay: 0.0000015
   betas: [0.9, 0.999]
   eps: 1.0e-8
   warmup_epochs: 10
+
 trainer:
   accelerator: auto
-  devices: 1
+  devices: 1                        # 批内负样本要求单设备
   precision: 32-true
   max_epochs: 500                   # 训练上限及 cosine 终点，早停不缩短调度周期
   deterministic: true
@@ -69,8 +74,9 @@ trainer:
   check_val_every_n_epoch: 1
   gradient_clip_val: 0.0
   accumulate_grad_batches: 1
+
 evaluation:
-  split: val                       # 先在 val 开发，冻结方案后改 test 并更换输出目录
+  split: val                        # 先在 val 开发，冻结方案后改 test 并更换输出目录
   mask_rate: 0.5
   mechanism: mcar                   # mcar | mar | mnar | column
   seed: 2024
@@ -79,11 +85,3 @@ evaluation:
   fields: []                        # column 机制要遮盖的字段索引
   image: normal                     # normal | zero | shuffle
   categorical_decoding: global      # global | legal；须报告解码策略
-
-# 两个评测实验共享同一份 TIP checkpoint 与评测 Mask；路径只在本文件设置。
-experiments:
-  pretrained_checkpoint: /backup01/caiwang/DVM/runs/tip_multi_v1/checkpoints/best.ckpt
-  mean:
-    evaluation_output: /backup01/caiwang/DVM/runs/tip_multi_v1/evaluation/val/mean
-  tip_direct:
-    evaluation_output: /backup01/caiwang/DVM/runs/tip_multi_v1/evaluation/val/tip_direct

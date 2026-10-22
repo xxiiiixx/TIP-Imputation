@@ -97,7 +97,7 @@ def main():
         p.error("在配置中设置 checkpoint 或 baseline=mean_mode，二者只能选一个。")
     # output 现在表示独占目录；在推理前创建，已有目录直接报错。
     out = new_output_dir(ev["output"])
-    (out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    (out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     pl.seed_everything(cfg["evaluation"]["seed"], workers=True)
 
     meta = load_metadata(cfg["data"]["root"])
@@ -164,7 +164,9 @@ def main():
         device=str(device),
     )
 
-    (out / "metrics.json").write_text(json.dumps(result, indent=2, allow_nan=False))
+    (out / "metrics.json").write_text(
+        json.dumps(result, indent=2, allow_nan=False), encoding="utf-8"
+    )
     np.savez_compressed(
         out / "predictions.npz",
         predictions=pred,

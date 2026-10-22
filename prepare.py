@@ -316,7 +316,9 @@ def save_prepared(arrays, manifests, meta, root):
         np.save(root / f"{split}_values.npy", x)
         np.save(root / f"{split}_observed.npy", observed)
         manifests[split].to_csv(root / f"{split}_manifest.csv", index=False)
-    (root / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+    (root / "metadata.json").write_text(
+        json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
 
 
 def main():

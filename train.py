@@ -75,8 +75,8 @@ def main():
     print(f"输出目录: {out}")
 
     # 保存本次实验配置和数据元信息，保证结果可追溯。
-    (out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
-    (out / "metadata.json").write_text(json.dumps(dm.metadata, indent=2))
+    (out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    (out / "metadata.json").write_text(json.dumps(dm.metadata, indent=2), encoding="utf-8")
 
     selection = cfg["early_stopping"]
     callback = ModelCheckpoint(
@@ -116,7 +116,7 @@ def main():
     }
 
     # 保存训练性能统计，便于实验对比和资源分析。
-    (out / "profile.json").write_text(json.dumps(profile, indent=2))
+    (out / "profile.json").write_text(json.dumps(profile, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

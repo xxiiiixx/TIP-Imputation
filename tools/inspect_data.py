@@ -70,7 +70,7 @@ def main():
     cfg = read_config(args.config)
     report = inspect_data(cfg)
     output = Path(cfg["data"]["root"]) / "inspection.json"
-    output.write_text(json.dumps(report, indent=2))
+    output.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(output)
 
 

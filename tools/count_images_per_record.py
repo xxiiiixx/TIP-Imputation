@@ -139,7 +139,8 @@ def main():
                 },
                 ensure_ascii=False,
                 indent=2,
-            )
+            ),
+            encoding="utf-8",
         )
         print(f"已写入 {a.json}")
 

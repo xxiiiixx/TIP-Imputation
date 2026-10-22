@@ -167,9 +167,10 @@ def main():
     args = parse()
     deps = load_deps()
     torch = deps["torch"]
-    import yaml as _yaml
 
-    cfg = _yaml.safe_load((REPO_ROOT / args.config).read_text(encoding="utf-8"))
+    from common import read_config
+
+    cfg = read_config(REPO_ROOT / args.config)
     meta = deps["load_metadata"](cfg["data"]["root"])
     device = args.device if (args.device != "cuda" or torch.cuda.is_available()) else "cpu"
 

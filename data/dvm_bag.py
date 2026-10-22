@@ -10,43 +10,21 @@
 
 from collections import OrderedDict
 from pathlib import Path
-import random
 
-import albumentations as A
 import numpy as np
 import pytorch_lightning as pl
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from .dvm import evaluation_mask, load_metadata, read_split
-
-
-def transforms(d):
-    """与 `data/dvm.py` 相同的官方强增强；评测只做 resize。"""
-    augment = A.Compose(
-        [
-            A.ColorJitter(
-                brightness=d["color_jitter"],
-                contrast=d["color_jitter"],
-                saturation=d["color_jitter"],
-                p=d["color_probability"],
-            ),
-            A.ToGray(p=d["gray_probability"]),
-            A.GaussianBlur(
-                blur_limit=(d["blur_kernel"], d["blur_kernel"]),
-                sigma_limit=tuple(d["blur_sigma"]),
-                p=d["blur_probability"],
-            ),
-            A.RandomResizedCrop(
-                height=d["image_size"],
-                width=d["image_size"],
-                scale=tuple(d["crop_scale"]),
-                ratio=(0.75, 4 / 3),
-            ),
-            A.HorizontalFlip(p=d["horizontal_probability"]),
-        ]
-    )
-    return augment, A.Resize(d["image_size"], d["image_size"])
+from .dvm import (
+    build_transforms,
+    evaluation_mask,
+    load_image,
+    load_metadata,
+    read_split,
+    tabular_inputs,
+    train_marginals,
+)
 
 
 class DVMBagDataset(Dataset):
@@ -73,11 +51,10 @@ class DVMBagDataset(Dataset):
         self.ids = [self.manifest["sample_id"].iloc[v[0]] for v in groups.values()]
         self.paths = self.manifest["image_npy"].tolist()
         self.sizes = np.array([len(v) for v in self.rows])
-        self.augment, self.resize = transforms(self.d)
+        self.augment, self.resize = build_transforms(self.d)
         if evaluation:
             self.fixed_mask = evaluation_mask(self.x, self.observed, cfg["evaluation"])
-        train_x, train_obs, _ = read_split(self.d["root"], "train")
-        self.marginals = [train_x[train_obs[:, j], j] for j in range(self.x.shape[1])]
+        self.marginals = train_marginals(self.d["root"], self.x.shape[1])
 
     def __len__(self):
         return len(self.records)
@@ -86,49 +63,31 @@ class DVMBagDataset(Dataset):
         """读取第 i 条记录：表格向量取首行，图像取该记录在 manifest 里的所有行。"""
         rows = self.rows[i]
         head = rows[0]
-        target, obs = self.x[head].copy(), self.observed[head]
         rng = np.random if self.training else np.random.RandomState(self.d["val_seed"] + i)
-        if self.evaluation:
-            mask = self.fixed_mask[head]
-        else:
-            known = np.flatnonzero(obs)
-            mask = np.zeros_like(obs)
-            mask[rng.choice(known, round(len(known) * self.d["mask_rate"]), replace=False)] = True
-        missing = ~obs | mask
-        corrupted = target.copy()
-        positions = rng.choice(
-            np.flatnonzero(obs), int(obs.sum() * self.d["corruption_rate"]), replace=False
+        out = tabular_inputs(
+            self.x[head],
+            self.observed[head],
+            rng,
+            self.d,
+            self.marginals,
+            self.fixed_mask[head] if self.evaluation else None,
         )
-        for j in positions:
-            corrupted[j] = rng.choice(self.marginals[j])
-        values = target.copy()
-        values[missing] = 0
-
-        images = []
-        for row in rows:
-            path = Path(self.d["image_root"]) / self.paths[row]
-            image = np.load(path, allow_pickle=False)
-            if image.dtype != np.uint8 or image.ndim != 3 or image.shape[-1] != 3:
-                raise ValueError(
-                    f"{path}: requires uint8 HWC RGB pixels, got {image.shape}, {image.dtype}; inspect source before converting."
-                )
-            aug = self.training and random.random() < self.d["augmentation_rate"]
-            image = (self.augment if aug else self.resize)(image=image)["image"]
-            image = torch.from_numpy(image.copy()).permute(2, 0, 1).float() / 255
-            if self.evaluation and self.cfg["evaluation"]["image"] == "zero":
-                image.zero_()
-            images.append(image)
-        return {
-            "images": torch.stack(images),
-            "input": torch.from_numpy(values),
-            "target": torch.from_numpy(target),
-            "corrupt": torch.from_numpy(corrupted),
-            "mask": torch.from_numpy(mask.copy()),
-            "missing": torch.from_numpy(missing),
-            "natural": torch.from_numpy(~obs),
-            "index": i,
-            "adv_id": self.records[i],
-        }
+        zero = self.evaluation and self.cfg["evaluation"]["image"] == "zero"
+        images = [
+            load_image(
+                Path(self.d["image_root"]) / self.paths[row],
+                self.augment,
+                self.resize,
+                self.training,
+                self.d,
+                zero=zero,
+            )
+            for row in rows
+        ]
+        out["images"] = torch.stack(images)
+        out["index"] = i
+        out["adv_id"] = self.records[i]
+        return out
 
 
 def collate_bags(items):
