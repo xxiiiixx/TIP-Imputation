@@ -102,7 +102,18 @@ TIP 是这条路的当前代表。官方 `create_dvm_dataset.ipynb` 的 cell 5 �
 
 **不能主张的是**：首次使用多图（Factorized Transport 2512.18117 已有骨架）、首次提出条件化聚合（MCAT 2021 已有算子）、首次让表格去选相关视图（EchoTab 2610.13599 已做，只是把表格当目标而非条件）、首次做共享-特有分解（DFPL 2606.05455 已在 image-tabular 上做模态级分解）。
 
-## 11. 更正记录
+## 11. 质量门自检
+
+| 门 | 做法 | 结果 |
+| --- | --- | --- |
+| 角度 | 五个视角独立检索（多示例/集合、医学多视角+表格、电商多图+属性、集合级对比+噪声对应、图像-表格谱系），分类学按"如何对待 bag"切四支 | 四支互斥且穷尽：A 选一张、B 压成一个向量、C 用条件加权、D 拆成多个样本。CLEVER 归 B 的边缘（实例选择器），已在 §8 注明它与 bag 级对比目标的差别 |
+| 覆盖 | 检索词与命中数逐条记在 `references.md` 文末 | 阴性结果三条：arXiv `abs:"multiple images" AND abs:"tabular"` = 0；OpenAlex 标题 `"multiple instance"`×`tabular` = 0；`e-commerce multi-view product images tabular` = 0。边界：机制描述只到摘要级，未逐篇读全文；arXiv 官方 API 在本环境不可用，核验走 abs 页与 OpenAlex/Crossref |
+| 引用 | 每条给 arXiv 或 DOI；核不上的单列"勿引用" | 本文引用的 24 个 arXiv 编号与 `references.md` 逐一对得上（脚本核对，缺失 0）；21 条核不上的不进正文 |
+| 分类 | 每篇只归一支 | 同一工作跨支时写明理由（如 EchoTab 归 C 但注明表格是目标而非条件；ViTa 归 B 但注明它只做平均池化） |
+| 校准 | 区分"未检索到"与"不存在" | 全文按"检索范围内没有先例"表述，不写"没有人做过" |
+| 织入 | 结论处写与谁对比，不逐篇罗列 | 例如 §5 用 ViTa 对 MIVC、§6 用 MCAT 对 HyperAdAgFormer 对 EchoTab、§8 用 CLEVER 对 MIL-NCE |
+
+## 12. 更正记录
 
 - 最初判断"TIP 官方使用多图配对"，依据是把 `if front_view_only:` 的缩进看反了。实际 `drop_duplicates` 零缩进、两条分支都执行，`assert is_unique` 通过。该判断已推翻。
 - 最初把 HyperAdAgFormer 描述为"一条广告多张图 + 表格"。实际是冠脉钙化 CT 的病人级多切片、有监督、非对比。
