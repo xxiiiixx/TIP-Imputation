@@ -23,7 +23,7 @@
 | 10 | **MAFA: Managing False Negatives for VL Pre-training** — Byun et al., CVPR 2024 · [arXiv:2312.06112](https://arxiv.org/abs/2312.06112) | 最接近的工程配方：挖出假负样本转正 + label smoothing。它的分组来自文本相似度挖掘，没有表格模态——用来界定"我们多了什么"。 |
 | 11 | **GloFND** — Balmaseda et al., ICML 2025 · [arXiv:2502.20612](https://arxiv.org/abs/2502.20612) | 把假负样本检测扩到全数据集（on the fly），正好对应"同组样本可能落在 batch 外"这一现实约束。 |
 | 12 | **Training Dense Retrievers with Multiple Positive Passages** — Wang et al., KDD 2026 · [arXiv:2602.12727](https://arxiv.org/abs/2602.12727) | **本文最大的方法论警示**：系统比较 JointLH / SumMargLH / LSEPair 后发现"随机只采一个正样本（Rand1LH）"是很强的基线。若不做 Rand1LH 对照，多正样本的收益可能只是"采到的那张恰好不同"。 |
-| 13 | **HyperAdAgFormer** — 2026 · [arXiv:2601.21479](https://arxiv.org/abs/2601.21479) · [代码](https://github.com/Shiku-Kaito/HyperAdAgFormer) | 同样是"一条广告多张图 + 表格"，但它用表格调制切片聚合、**有监督非对比**。是最接近的"他人已在同一数据形态上工作"的证据，必须在 related work 里处理。 |
+| 13 | **HyperAdAgFormer** — ISBI 2026 · [arXiv:2601.21479](https://arxiv.org/abs/2601.21479) · [代码](https://github.com/Shiku-Kaito/HyperAdAgFormer) | 病人级多切片 MIL（冠脉钙化 CT），用**超网络按表格生成图像聚合参数**——「表格决定看哪张切片」最干净的实现，动机原文就是医生按表格调整看切片的重点。但**有监督、非对比、非预训练**，数据也不是广告。是最接近的算子先例，related work 必须处理。 |
 
 ## P2：背景与数据
 
