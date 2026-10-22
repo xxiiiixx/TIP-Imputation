@@ -23,6 +23,8 @@
 | [idea-evaluation.md](idea-evaluation.md) | 五维评估与致命缺陷清单 |
 | [research-report.md](research-report.md) | 综合调研报告：研究空白是否成立、最小可行实验设计 |
 | [reading-list.md](reading-list.md) | 待精读文献清单（带链接与一句话理由） |
+| [plan/roadmap.md](plan/roadmap.md) | 执行排期：P0–P6 阶段、3/6/12 月三张逐周表、五个中止门槛、风险登记 |
+| [`tools/count_images_per_record.py`](../tools/count_images_per_record.py) | P0.1 只读统计脚本：每条记录图像数的分布与筛选后覆盖率，直接给 go / no-go |
 
 ## 一句话结论（2026-10-22 更正）
 
