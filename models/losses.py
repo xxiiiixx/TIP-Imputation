@@ -13,6 +13,20 @@ def contrastive(image, table, temperature=0.1, alpha=0.5):
     ), logits
 
 
+def multi_positive(image, table, labels, temperature=0.1, alpha=0.5):
+    """ITC 的多正样本形式：image [M,P]、table [B,P]、labels [M] 指向各自的表格行。
+
+    图像侧每个锚点只有 1 个正样本（它自己的表格行），表格侧每个锚点有 n_b 个
+    正样本（同一条记录的所有图），按 SupCon 的写法对正样本取平均。
+    因此同记录的多张图不再互相当负样本。"""
+    logits = F.normalize(image, dim=1) @ F.normalize(table, dim=1).T / temperature
+    image_to_table = F.cross_entropy(logits, labels)
+    log_prob = logits.T.log_softmax(1)
+    mask = (labels[None, :] == torch.arange(len(table), device=logits.device)[:, None]).float()
+    table_to_image = -(log_prob * mask).sum(1) / mask.sum(1).clamp_min(1)
+    return alpha * image_to_table + (1 - alpha) * table_to_image.mean(), logits
+
+
 def cell_errors(out, target, offsets):
     """输出每单元损失 [B,C+N]，尚不归约、不应用 mask。
 

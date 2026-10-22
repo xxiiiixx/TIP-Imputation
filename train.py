@@ -44,7 +44,11 @@ def main():
     # 固定随机性，确保数据划分、初始化和训练过程可复现。
     pl.seed_everything(cfg["seed"], workers=True)
 
-    dm = DVMDataModule(cfg)
+    if cfg["data"].get("kind") == "bag":
+        from data.dvm_bag import DVMBagDataModule as DataModule
+    else:
+        DataModule = DVMDataModule
+    dm = DataModule(cfg)
     model = make_model(cfg, dm.metadata)
 
     # 热启动只复制模型权重，适用于基于已有模型初始化新任务。

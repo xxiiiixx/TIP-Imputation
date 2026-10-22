@@ -44,7 +44,11 @@ def new_output_dir(path):
 
 
 def make_model(cfg, meta):
-    """构建 TIP。"""
+    """构建 TIP；model.kind=bag 时用一条记录一个样本的 TIPBag。"""
+    if cfg["model"].get("kind") == "bag":
+        from models.tip_bag import TIPBag
+
+        return TIPBag(cfg, meta)
     return TIP(cfg, meta)
 
 

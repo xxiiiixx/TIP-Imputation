@@ -1,0 +1,90 @@
+seed: 2022
+output: /backup01/caiwang/DVM/runs/tip_bag_v1      # bag 样本（一条记录一个样本）实验输出
+init_checkpoint: null              # 仅热启动权重，重新建立优化器
+resume: null                       # 恢复完整训练状态
+early_stopping:
+  enabled: true
+  monitor: val/mtr                 # best.ckpt 也使用此指标；可改为 val/loss
+  patience: 50
+  min_delta: 0.0001
+data:
+  kind: bag                        # bag = 一条记录一个样本；不设则走逐行模式
+  root: /backup01/caiwang/DVM/dvm_multi_v1       # 与多图逐行模式共用同一份预处理产物
+  image_root: /backup01/caiwang/DVM/resized_DVM
+  image_size: 128
+  batch_size: 64                   # 按记录数分批：64 条记录 × 平均 3.6 张 ≈ 230 张图/步
+  num_workers: 10
+  pin_memory: true
+  corruption_rate: 0.3
+  mask_rate: 0.5
+  augmentation_rate: 0.95
+  crop_scale: [0.08, 1.0]
+  color_jitter: 0.8
+  color_probability: 0.8
+  gray_probability: 0.2
+  blur_probability: 0.5
+  blur_kernel: 29
+  blur_sigma: [0.1, 2.0]
+  horizontal_probability: 0.5
+  val_seed: 2023
+prepare:
+  raw_root: /backup01/caiwang/DVM
+  minimum_model_count: 100
+  test_fraction: 0.5
+  val_fraction_of_remainder: 0.2
+  seed: 2022
+  multi_image: true                # 每条记录保留首图 + 随机补 k_max-1 张
+  k_max: 4                         # bag 的上限；图少的记录按实际张数装袋
+model:
+  kind: bag                        # TIPBag：图像平均池化后与表格做对比
+  dim: 512
+  tab_layers: 4
+  fusion_layers: 4
+  heads: 8
+  mlp_ratio: 4
+  embedding_dropout: 0.0
+  dropout: 0.0
+  projection_dim: 128
+  resnet_weights: none              # 官方默认：随机初始化、全部可训练
+loss:
+  temperature: 0.1
+  itc_alpha: 0.5
+  image_aux_weight: 0.5            # 图像级多正样本 ITC 的权重；0 = 只算 bag 级
+  weights: [1.0, 1.0, 1.0]          # ITC、ITM、MTR；按权重之和归一化
+optim:
+  lr: 0.0003
+  weight_decay: 0.0000015
+  betas: [0.9, 0.999]
+  eps: 1.0e-8
+  warmup_epochs: 10
+trainer:
+  accelerator: auto
+  devices: 1
+  precision: 32-true
+  max_epochs: 500
+  deterministic: true
+  enable_progress_bar: true
+  log_every_n_steps: 20
+  num_sanity_val_steps: 2
+  limit_train_batches: 1.0
+  limit_val_batches: 1.0
+  check_val_every_n_epoch: 1
+  gradient_clip_val: 0.0
+  accumulate_grad_batches: 1
+evaluation:
+  split: val
+  mask_rate: 0.5
+  mechanism: mcar                   # mcar | mar | mnar | column
+  seed: 2024
+  anchor: 4
+  strength: 1.0
+  fields: []
+  image: normal                     # normal | zero | shuffle
+  categorical_decoding: global      # global | legal；须报告解码策略
+
+experiments:
+  pretrained_checkpoint: /backup01/caiwang/DVM/runs/tip_bag_v1/checkpoints/best.ckpt
+  mean:
+    evaluation_output: /backup01/caiwang/DVM/runs/tip_bag_v1/evaluation/val/mean
+  tip_direct:
+    evaluation_output: /backup01/caiwang/DVM/runs/tip_bag_v1/evaluation/val/tip_direct
