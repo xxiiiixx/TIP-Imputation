@@ -18,9 +18,17 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import pandas as pd
+
+# 允许从任意工作目录调用：把仓库根（本文件 tools/ 的上一级）放进 sys.path，
+# 否则 `python /abs/path/tools/count_images_per_record.py` 会因为找不到 prepare.py
+# 而报 "No module named 'prepare'"——那不是缺依赖，是没在仓库根目录下运行。
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 
 def images_per_record(raw_root):
@@ -85,12 +93,19 @@ def main():
     # 不影响哪些 Adv_ID 存活，所以拿到的 id 集合是正确的。
     try:
         from prepare import merge_tables, read_tables
-    except Exception as exc:  # 缺依赖（torch/albumentations）时给出可读提示
+    except ModuleNotFoundError as exc:
+        if exc.name == "prepare":
+            raise SystemExit(
+                f"找不到 prepare.py：已把仓库根 {REPO_ROOT} 加进 sys.path 仍然没找到，"
+                "说明这个脚本不在 TIP-Imputation 仓库里（tools/ 的上一级必须有 prepare.py）。"
+            ) from exc
         raise SystemExit(
-            "无法导入 prepare.py（需要训练环境依赖：torch、albumentations、pytorch_lightning）。\n"
-            f"原始报错：{exc}\n"
-            "请在能跑 train.py 的那台机器/环境里执行本脚本。"
+            f"缺少依赖 `{exc.name}`。本脚本要复用 prepare.py，需要训练环境的依赖："
+            "torch、albumentations、pytorch_lightning、scikit-learn、pandas。\n"
+            "请在能跑 train.py 的那个 conda/venv 里执行。"
         ) from exc
+    except Exception as exc:  # 其它导入期错误（版本不兼容等）原样抛出原因
+        raise SystemExit(f"导入 prepare.py 失败：{exc}") from exc
 
     frame = merge_tables(read_tables(a.raw_root), a.minimum_model_count)
     kept = per_all.reindex(frame.index).fillna(0).astype(int)
