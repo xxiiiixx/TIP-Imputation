@@ -82,12 +82,16 @@ def read_tables(raw_root):
     return tables
 
 
-def sample_images_per_record(images, k_max=None, seed=2022):
+def sample_images_per_record(images, k_max=None, seed=2022, valid_column=None):
     """每条记录最多留 k_max 张图：先保留首图，再从其余图里随机补 k_max-1 张。
 
     首图定义为 `drop_duplicates("Adv_ID")` 会保留的那一张（Image_table 中该 Adv_ID
     的第一行）。这样多图模式的**记录集合与 1:1 基线逐条一致**，唯一变化的变量是
     「每条记录留几张图」，否则两边的 N 不同、不可比。
+
+    valid_column 给出时（如 "Predicted_viewpoint"），只有该列非空的行能进入补充池：
+    后续 dropna 会删掉这类行，若抽进来只会让这条记录少一张图，与基线不可比。
+    首图不受此限制——基线也是先留首图再 dropna，条件必须相同。
 
     k_max=None 表示全部保留；k_max<=1 退化为 1:1。抽样由 seed 固定，可复现。
     """
@@ -98,12 +102,15 @@ def sample_images_per_record(images, k_max=None, seed=2022):
         return images.drop_duplicates("Adv_ID")
     frame = images.copy()
     frame["_first"] = ~frame.duplicated("Adv_ID")
+    # 参与随机排名 = 可以留的补充行（首图另行无条件保留，不占名额）。
+    rankable = ~frame["_first"].to_numpy()
+    if valid_column is not None:
+        rankable &= frame[valid_column].notna().to_numpy()
     rng = np.random.default_rng(seed)
     frame["_rand"] = rng.random(len(frame))
-    # 首图不参与排名，否则它会占掉一个随机名额。
-    frame.loc[frame["_first"], "_rand"] = np.nan
+    frame.loc[~rankable, "_rand"] = np.nan
     frame["_rank"] = frame.groupby("Adv_ID")["_rand"].rank(method="first")
-    keep = frame["_first"] | (frame["_rank"] <= k - 1)
+    keep = frame["_first"].to_numpy() | (frame["_rank"] <= k - 1).to_numpy()
     return frame.loc[keep, images.columns].reset_index(drop=True)
 
 
@@ -132,7 +139,9 @@ def merge_tables(tables, minimum_model_count, multi_image=False, k_max=None, see
 
     images["Adv_ID"] = images["Image_ID"].str.split("$$", regex=False).str[:2].str.join("$$")
     if multi_image:
-        images = sample_images_per_record(images, k_max=k_max, seed=seed)
+        images = sample_images_per_record(
+            images, k_max=k_max, seed=seed, valid_column="Predicted_viewpoint"
+        )
     else:
         images = images.drop_duplicates("Adv_ID")
     df = ads.merge(
@@ -142,9 +151,9 @@ def merge_tables(tables, minimum_model_count, multi_image=False, k_max=None, see
     )
     record("广告与价格合并", df)
     # 官方 cell 7 包含 viewpoint；不能省掉它后声称 dropna 范围相同。
-    # 多图模式下一条广告对应多行图像，合并校验放宽到 many_to_one。
+    # 多图模式下一条广告对应多行图像，左侧唯一、右侧多行 → one_to_many。
     df = df.merge(images[["Adv_ID", "Image_name", "Predicted_viewpoint"]],
-                  on="Adv_ID", validate="many_to_one" if multi_image else "one_to_one")
+                  on="Adv_ID", validate="one_to_many" if multi_image else "one_to_one")
     record("关联图像", df)
 
     # 官方 cell 8：检查当时整张合并表，包含尚未选择为模型输入的原始列。

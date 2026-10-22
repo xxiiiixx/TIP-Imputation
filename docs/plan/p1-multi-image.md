@@ -6,7 +6,7 @@ P0 统计确认"一条记录还剩多张图"之后，P1 做的事只有一件：
 
 | 文件 | 改动 | 默认行为是否受影响 |
 | --- | --- | --- |
-| `prepare.py` | `merge_tables(..., multi_image=False, k_max=None, seed=2022)`：多图模式不再 `drop_duplicates("Adv_ID")`，改由 `sample_images_per_record` 抽图——**先保留首图**（正是 `drop_duplicates` 会保留的那张），再从其余图随机补 `k_max-1` 张；合并校验从 `one_to_one` 放宽到 `many_to_one`；车型筛选改按**记录数**计（与官方口径一致）；`sample_id` 改为 `Adv_ID$$Image_name`；`split_frames` 按记录分层，保证同记录不跨 split；`save_prepared` 增加 adv_id 跨 split 泄漏断言 | 否（`multi_image: false` 走原路径） |
+| `prepare.py` | `merge_tables(..., multi_image=False, k_max=None, seed=2022)`：多图模式不再 `drop_duplicates("Adv_ID")`，改由 `sample_images_per_record` 抽图——**先保留首图**（正是 `drop_duplicates` 会保留的那张），再从其余图随机补 `k_max-1` 张（只从 `Predicted_viewpoint` 非空的图里补，避免抽到随后会被 `dropna` 删掉的行）；合并校验从 `one_to_one` 放宽到 `one_to_many`（左表一条记录、右表多张图）；车型筛选改按**记录数**计（与官方口径一致）；`sample_id` 改为 `Adv_ID$$Image_name`；`split_frames` 按记录分层，保证同记录不跨 split；`save_prepared` 增加 adv_id 跨 split 泄漏断言 | 否（`multi_image: false` 走原路径） |
 | `data/dvm.py` | `DVMDataset.adv_ids`（manifest 无 adv_id 时回落 `sample_id`）；`__getitem__` 多返回 `"adv_id"`；`DVMDataModule.setup` 增 train/val 记录不交叠断言；新增 `GroupBatchSampler`：贪心把同组行打包进同一 batch，组间每轮重打乱 | 否（`group_sampler: false` 走原 shuffle） |
 | `train.py` | 新增 `SamplerEpoch` 回调，每轮调用 `batch_sampler.set_epoch()` | 否（采样器没有 `set_epoch` 时跳过） |
 | `configs/dvm_multi.yaml` | 新配置：`prepare.multi_image: true`、`prepare.k_max: 4`、`data.group_sampler: true`、数据与输出目录指向 `dvm_multi_v1` / `tip_multi_v1` | 新增文件，不覆盖 `dvm.yaml` |
