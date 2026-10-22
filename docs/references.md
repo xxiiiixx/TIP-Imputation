@@ -74,4 +74,4 @@
 
 ## 核验方式
 
-全部经 `https://arxiv.org/abs/<id>` 或 `https://doi.org/<doi>` 解析出对应标题；正文引用到的关键论断另读过全文（EchoTab、TGV、Factorized Transport、CLEVER 四篇逐节读过，不是只看摘要）。工具见 `tools/fetch_paper.py`。
+全部经 `https://arxiv.org/abs/<id>` 或 `https://doi.org/<doi>` 解析出对应标题；正文引用到的关键论断另读过全文（EchoTab、TGV、Factorized Transport、CLEVER 四篇逐节读过，不是只看摘要）。取全文的脚本不随仓库分发，在项目外 `../_toolbox/fetch_paper.py`。
