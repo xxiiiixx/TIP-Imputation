@@ -100,6 +100,12 @@ class DVMDataset(Dataset):
         self.training, self.evaluation = training, evaluation
         self.paths = self.manifest["image_npy"].tolist()
         self.ids = self.manifest["sample_id"].tolist()
+        # 多图模式下同一记录的多行共享 adv_id；单图模式回落为 sample_id。
+        self.adv_ids = (
+            self.manifest["adv_id"].tolist()
+            if "adv_id" in self.manifest.columns
+            else self.ids
+        )
         d = self.d
         self.augment = A.Compose(
             [
@@ -180,6 +186,7 @@ class DVMDataset(Dataset):
             "missing": torch.from_numpy(missing),
             "natural": torch.from_numpy(~obs),
             "index": i,
+            "adv_id": self.adv_ids[i],
         }
 
 
@@ -199,10 +206,27 @@ class DVMDataModule(pl.LightningDataModule):
         assert len(self.val_data) >= 2, "Validation requires at least two rows."
         train_ids, val_ids = set(self.train_data.ids), set(self.val_data.ids)
         assert train_ids.isdisjoint(val_ids), "Train/validation sample leakage"
+        train_adv = set(self.train_data.adv_ids)
+        val_adv = set(self.val_data.adv_ids)
+        assert train_adv.isdisjoint(val_adv), "同一记录的多张图跨 train/val，会泄漏"
 
     def loader(self, ds, shuffle=False):
-        """构建 DataLoader；不丢弃末尾样本，workers=0 时关闭 persistent_workers。"""
+        """构建 DataLoader；不丢弃末尾样本，workers=0 时关闭 persistent_workers。
+
+        多图 + group_sampler 时按记录组批：同一记录的所有图进同一个 batch，
+        批内才有同组正样本；单图模式仍走官方 shuffle。
+        """
         d = self.cfg["data"]
+        if shuffle and d.get("group_sampler"):
+            return DataLoader(
+                ds,
+                batch_sampler=GroupBatchSampler(
+                    ds.adv_ids, d["batch_size"], seed=self.cfg["seed"]
+                ),
+                num_workers=d["num_workers"],
+                pin_memory=d["pin_memory"],
+                persistent_workers=d["num_workers"] > 0,
+            )
         return DataLoader(
             ds,
             batch_size=d["batch_size"],
@@ -214,7 +238,10 @@ class DVMDataModule(pl.LightningDataModule):
 
     def train_dataloader(self):
         # 官方保留末尾不足 batch_size 的批次；ITM 单样本批次无法抽取负样本。
-        if len(self.train_data) % self.cfg["data"]["batch_size"] == 1:
+        if (
+            not self.cfg["data"].get("group_sampler")
+            and len(self.train_data) % self.cfg["data"]["batch_size"] == 1
+        ):
             raise ValueError("ITM training singleton: choose a batch size with remainder != 1.")
         return self.loader(self.train_data, True)
 
@@ -222,3 +249,52 @@ class DVMDataModule(pl.LightningDataModule):
         if len(self.val_data) % self.cfg["data"]["batch_size"] == 1:
             raise ValueError("ITM validation singleton: choose a batch size with remainder != 1.")
         return self.loader(self.val_data)
+
+
+class GroupBatchSampler(torch.utils.data.Sampler):
+    """按记录组批：同一 adv_id 的所有行放进同一个 batch。
+
+    组间每轮重新打乱；批大小不超过 batch_size，末尾批可能偏小，但不会出现
+    只含 1 个样本的批次（ITM 需要批内负样本）。组内顺序沿用 manifest 原序。
+    """
+
+    def __init__(self, adv_ids, batch_size, seed=0):
+        self.batch_size = int(batch_size)
+        self.seed = int(seed)
+        self.epoch = 0
+        groups = {}
+        for i, a in enumerate(adv_ids):
+            groups.setdefault(a, []).append(i)
+        too_big = {a: len(v) for a, v in groups.items() if len(v) > self.batch_size}
+        if too_big:
+            raise ValueError(
+                f"有记录的图像数超过 batch_size：{list(too_big.items())[:3]}；调小 k_max 或加大 batch。"
+            )
+        self.groups = {a: np.asarray(v) for a, v in groups.items()}
+        self.keys = np.asarray(sorted(self.groups))
+
+    def set_epoch(self, epoch):
+        """换轮次换顺序；配合 Lightning 的 on_train_epoch_start 调用。"""
+        self.epoch = int(epoch)
+
+    def _batches(self, epoch):
+        rng = np.random.default_rng(self.seed + int(epoch))
+        keys = self.keys.copy()
+        rng.shuffle(keys)
+        batch, size = [], 0
+        for k in keys:
+            idx = self.groups[k]
+            if batch and size + len(idx) > self.batch_size:
+                yield batch
+                batch, size = [], 0
+            batch.extend(int(x) for x in idx)
+            size += len(idx)
+        if batch:
+            yield batch
+
+    def __iter__(self):
+        return iter(self._batches(self.epoch))
+
+    def __len__(self):
+        # 批数依赖打乱顺序，按当前轮次模拟；换轮后长度可能相差一两个批次。
+        return sum(1 for _ in self._batches(self.epoch))

@@ -82,9 +82,37 @@ def read_tables(raw_root):
     return tables
 
 
-def merge_tables(tables, minimum_model_count):
-    """保留 17 个输入字段均完整的广告，返回以 Adv_ID 为索引的未编码表。
+def sample_images_per_record(images, k_max=None, seed=2022):
+    """每条记录最多留 k_max 张图：先保留首图，再从其余图里随机补 k_max-1 张。
 
+    首图定义为 `drop_duplicates("Adv_ID")` 会保留的那一张（Image_table 中该 Adv_ID
+    的第一行）。这样多图模式的**记录集合与 1:1 基线逐条一致**，唯一变化的变量是
+    「每条记录留几张图」，否则两边的 N 不同、不可比。
+
+    k_max=None 表示全部保留；k_max<=1 退化为 1:1。抽样由 seed 固定，可复现。
+    """
+    if not k_max:
+        return images
+    k = int(k_max)
+    if k <= 1:
+        return images.drop_duplicates("Adv_ID")
+    frame = images.copy()
+    frame["_first"] = ~frame.duplicated("Adv_ID")
+    rng = np.random.default_rng(seed)
+    frame["_rand"] = rng.random(len(frame))
+    # 首图不参与排名，否则它会占掉一个随机名额。
+    frame.loc[frame["_first"], "_rand"] = np.nan
+    frame["_rank"] = frame.groupby("Adv_ID")["_rand"].rank(method="first")
+    keep = frame["_first"] | (frame["_rank"] <= k - 1)
+    return frame.loc[keep, images.columns].reset_index(drop=True)
+
+
+def merge_tables(tables, minimum_model_count, multi_image=False, k_max=None, seed=2022):
+    """保留 17 个输入字段均完整的广告，返回未编码表。
+
+    默认 multi_image=False 与官方一致：每条广告只留一张图，索引为 Adv_ID。
+    multi_image=True 保留每条广告最多 k_max 张图（None=全保留），索引改为
+    sample_id（Adv_ID$$Image_name），并另存 Adv_ID 列；行数=图像数，不等于广告数。
     顺序：广告/价格/图像合并 → 全表 dropna → 数值转换后二次 dropna
     → 关联物理尺寸 → 删除任一输入缺失的行 → 车型数量筛选。
     这是完整样本实验协议，额外删行不同于官方；阶段计数放在 frame.attrs 中。
@@ -103,7 +131,10 @@ def merge_tables(tables, minimum_model_count):
                            "较上步减少": previous - len(data)})
 
     images["Adv_ID"] = images["Image_ID"].str.split("$$", regex=False).str[:2].str.join("$$")
-    images = images.drop_duplicates("Adv_ID")
+    if multi_image:
+        images = sample_images_per_record(images, k_max=k_max, seed=seed)
+    else:
+        images = images.drop_duplicates("Adv_ID")
     df = ads.merge(
         price[["Genmodel_ID", "Entry_price", "Year"]],
         left_on=["Genmodel_ID", "Reg_year"],
@@ -111,8 +142,9 @@ def merge_tables(tables, minimum_model_count):
     )
     record("广告与价格合并", df)
     # 官方 cell 7 包含 viewpoint；不能省掉它后声称 dropna 范围相同。
+    # 多图模式下一条广告对应多行图像，合并校验放宽到 many_to_one。
     df = df.merge(images[["Adv_ID", "Image_name", "Predicted_viewpoint"]],
-                  on="Adv_ID", validate="one_to_one")
+                  on="Adv_ID", validate="many_to_one" if multi_image else "one_to_one")
     record("关联图像", df)
 
     # 官方 cell 8：检查当时整张合并表，包含尚未选择为模型输入的原始列。
@@ -133,7 +165,12 @@ def merge_tables(tables, minimum_model_count):
     df = df[columns].dropna().copy()
     record("第二次清洗：数值转换后 dropna", df)
     dimensions = NUMERICAL[:4]
-    df = df.merge(physical[["Adv_ID"] + dimensions], on="Adv_ID", how="left", validate="one_to_one")
+    df = df.merge(
+        physical[["Adv_ID"] + dimensions],
+        on="Adv_ID",
+        how="left",
+        validate="many_to_one" if multi_image else "one_to_one",
+    )
     for column in dimensions:
         df[column] = pd.to_numeric(df[column], errors="coerce")
     df[dimensions] = df[dimensions].mask(df[dimensions] <= 0)
@@ -144,13 +181,21 @@ def merge_tables(tables, minimum_model_count):
     df = df.dropna(subset=CATEGORICAL + NUMERICAL).copy()
     record("完整样本清洗：17 个输入字段均非缺失", df)
     # 删除尺寸缺失行后再计数，否则保留的车型可能已不足阈值。
-    counts = df["Genmodel_ID"].value_counts()
+    # 多图模式按记录数而不是图像数筛车型，否则与官方协议不可比。
+    per_record = df.drop_duplicates("Adv_ID") if multi_image else df
+    counts = per_record["Genmodel_ID"].value_counts()
     df = df[df["Genmodel_ID"].isin(counts[counts >= minimum_model_count].index)].copy()
     record(f"完整样本筛选车型：至少 {minimum_model_count} 条", df)
     if df.empty:
         raise ValueError("No complete records remain; check missingness and minimum_model_count.")
-    df = df.set_index("Adv_ID")
-    assert df.index.is_unique
+    if multi_image:
+        df["sample_id"] = df["Adv_ID"].astype(str) + "$$" + df["Image_name"].astype(str)
+        df = df.set_index("sample_id")
+        assert df.index.is_unique, "sample_id must be unique"
+        df.attrs["records"] = int(df["Adv_ID"].nunique())
+    else:
+        df = df.set_index("Adv_ID")
+        assert df.index.is_unique
     df.attrs["cleaning_counts"] = counts_log
     print(pd.DataFrame(counts_log).to_string(index=False))
     return df
@@ -162,6 +207,26 @@ def split_frames(frame, cfg):
     第二次分层标签用 .loc[rest] 对齐打乱后的 ID，避免官方 notebook 中的顺序错配。
     Genmodel_ID 只用于分层与最低样本数筛选，不进入模型的 17 个输入字段。
     """
+    if "Adv_ID" in frame.columns:
+        # 多图模式：按记录划分，同一 Adv_ID 的所有图必须进同一个 split（否则泄漏）。
+        records = frame.drop_duplicates("Adv_ID").set_index("Adv_ID")
+        strat = records["Genmodel_ID"]
+        rest, test = train_test_split(
+            records.index,
+            test_size=cfg["test_fraction"],
+            random_state=cfg["seed"],
+            stratify=strat,
+        )
+        train, val = train_test_split(
+            rest,
+            test_size=cfg["val_fraction_of_remainder"],
+            random_state=cfg["seed"],
+            stratify=strat.loc[rest],
+        )
+        return {
+            s: frame[frame["Adv_ID"].isin(set(ids))].copy()
+            for s, ids in [("train", train), ("val", val), ("test", test)]
+        }
     rest, test = train_test_split(
         frame.index,
         test_size=cfg["test_fraction"],
@@ -184,15 +249,24 @@ def make_manifests(frames):
             {
                 "sample_id": f.index.astype(str),
                 "image_npy": f["Image_name"].map(image_relative).values,
+                "adv_id": (
+                    f["Adv_ID"].astype(str).values
+                    if "Adv_ID" in f.columns
+                    else f.index.astype(str)
+                ),
             }
         )
         for s, f in frames.items()
     }
 
 
-def raw_metadata(meta):
+def raw_metadata(meta, multi_image=False):
     """记录原始数据协议；与官方已导出数据区分，避免混用评测结论。"""
-    meta["protocol"] = "raw_complete_case_train_only_v3"
+    meta["protocol"] = (
+        "raw_complete_case_train_only_v3_multi"
+        if multi_image
+        else "raw_complete_case_train_only_v3"
+    )
     meta["notes"] = (
         "Official early dropna stages, followed by complete-case filtering over all 17 input fields including physical dimensions, then model-count filtering. Train-only encoding/normalization; validation/test OOV excluded from supervision. No label-derived filling or jitter. Correctly aligned stratification."
     )
@@ -201,12 +275,21 @@ def raw_metadata(meta):
 
 def raw(cfg):
     """命令行原始数据流程，与 notebook 复用相同分步函数，返回数组、索引、元数据。"""
-    tables = read_tables(cfg["prepare"]["raw_root"])
-    frame = merge_tables(tables, cfg["prepare"]["minimum_model_count"])
-    frames = split_frames(frame, cfg["prepare"])
+    prep = cfg["prepare"]
+    multi = bool(prep.get("multi_image", False))
+    tables = read_tables(prep["raw_root"])
+    frame = merge_tables(
+        tables,
+        prep["minimum_model_count"],
+        multi_image=multi,
+        k_max=prep.get("k_max"),
+        seed=prep.get("seed", cfg["seed"]),
+    )
+    frames = split_frames(frame, prep)
     arrays, meta = encode(frames)
     meta["cleaning_counts"] = frame.attrs["cleaning_counts"]
-    return arrays, make_manifests(frames), raw_metadata(meta)
+    meta["multi_image"] = {"enabled": multi, "k_max": prep.get("k_max")}
+    return arrays, make_manifests(frames), raw_metadata(meta, multi)
 
 
 def save_prepared(arrays, manifests, meta, root):
@@ -215,6 +298,11 @@ def save_prepared(arrays, manifests, meta, root):
     root.mkdir(parents=True, exist_ok=True)
     sets = [set(m.sample_id) for m in manifests.values()]
     assert all(sets[i].isdisjoint(sets[j]) for i in range(3) for j in range(i + 1, 3))
+    if all("adv_id" in m.columns for m in manifests.values()):
+        adv = [set(m["adv_id"]) for m in manifests.values()]
+        assert all(
+            adv[i].isdisjoint(adv[j]) for i in range(3) for j in range(i + 1, 3)
+        ), "同一 Adv_ID 的多张图跨 split 会泄漏；多图模式必须按记录划分。"
     for split, (x, observed) in arrays.items():
         np.save(root / f"{split}_values.npy", x)
         np.save(root / f"{split}_observed.npy", observed)
