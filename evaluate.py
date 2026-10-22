@@ -72,10 +72,26 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--config", default="configs/dvm.yaml")
     p.add_argument("--experiment", choices=EXPERIMENTS, required=True)
+    p.add_argument("--mask-rate", type=float, help="覆盖 config 里的 evaluation.mask_rate")
+    p.add_argument("--mechanism", choices=("mcar", "mar", "mnar", "column"), help="覆盖缺失机制")
+    p.add_argument("--split", help="覆盖评测 split（val/test）")
+    p.add_argument("--checkpoint", help="覆盖 experiments.pretrained_checkpoint，用于同协议比两个模型")
+    p.add_argument("--output", help="覆盖输出目录（必须是尚不存在的路径）")
     a = p.parse_args()
 
     cfg = experiment_config(a.config, a.experiment)
     ev = cfg["evaluation"]
+    # 命令行覆盖要在解析 checkpoint/baseline 之前生效，否则校验会用回配置里的旧值。
+    if a.mask_rate is not None:
+        ev["mask_rate"] = a.mask_rate
+    if a.mechanism is not None:
+        ev["mechanism"] = a.mechanism
+    if a.split is not None:
+        ev["split"] = a.split
+    if a.checkpoint is not None:
+        ev["checkpoint"] = a.checkpoint
+    if a.output is not None:
+        ev["output"] = a.output
     checkpoint, baseline = ev["checkpoint"], ev["baseline"]
     if baseline not in (None, "mean_mode") or bool(checkpoint) == bool(baseline):
         p.error("在配置中设置 checkpoint 或 baseline=mean_mode，二者只能选一个。")
