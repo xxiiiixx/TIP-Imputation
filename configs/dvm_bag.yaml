@@ -8,6 +8,7 @@ data:
   kind: bag                        # 走 DVMBagDataModule；不设则逐行模式
   root: /backup01/caiwang/DVM/dvm_multi_v1       # 由本文件的 prepare 段生成
   batch_size: 64                   # 按记录数分批：64 条记录 × 平均 3.6 张 ≈ 230 张图/步
+  sample: all                      # all | first | random，S3 三档对照的开关
 
 prepare:
   multi_image: true                # 每条记录保留首图 + 随机补 k_max-1 张

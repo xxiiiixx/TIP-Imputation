@@ -66,9 +66,20 @@ class DVMBagDataset(Dataset):
         return len(self.records)
 
     def __getitem__(self, i):
-        """读取第 i 条记录：表格向量取首行，图像取该记录在 manifest 里的所有行。"""
+        """读取第 i 条记录：表格向量取首行，图像取该记录在 manifest 里的所有行。
+
+        `data.sample` 控制装进 bag 的张数，用于 S3 三档对照：
+          all    全部图（默认，均值池化）
+          first  只用首图（与 1:1 基线同一张，样本集也完全一致）
+          random 每步随机抽一张（Rand1LH 式；评测时固定用首图以保证可复现）
+        """
         rows = self.rows[i]
         head = rows[0]
+        mode = self.d.get("sample", "all")
+        if mode == "first" or (mode == "random" and not self.training):
+            rows = rows[:1]
+        elif mode == "random":
+            rows = np.asarray([rows[int(np.random.randint(len(rows)))]])
         rng = np.random if self.training else np.random.RandomState(self.d["val_seed"] + i)
         out = tabular_inputs(
             self.x[head],

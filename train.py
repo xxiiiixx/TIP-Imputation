@@ -42,6 +42,8 @@ def main():
     p.add_argument("--batch-size", type=int, help="覆盖 data.batch_size（bag 模式按记录数计）")
     p.add_argument("--output", help="覆盖 output 目录")
     p.add_argument("--seed", type=int, help="覆盖 seed")
+    p.add_argument("--sample", choices=("all", "first", "random"),
+                   help="bag 模式装袋策略：all 全图 / first 只用首图 / random 每步随机一张")
     args = p.parse_args()
 
     cfg = read_config(args.config)
@@ -60,6 +62,8 @@ def main():
         cfg["output"] = args.output
     if args.seed is not None:
         cfg["seed"] = args.seed
+    if args.sample is not None:
+        cfg["data"]["sample"] = args.sample
 
     # 在加载数据、权重及启动训练前拒绝复用已有目录，包括 resume。
     out = new_output_dir(cfg["output"])
