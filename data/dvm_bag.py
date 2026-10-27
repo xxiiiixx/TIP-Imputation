@@ -107,7 +107,8 @@ def collate_bags(items):
         images[b, :k] = x["images"]
         bag[b, :k] = True
     out = {k: torch.stack([x[k] for x in items]) for k in
-           ("input", "target", "corrupt", "mask", "missing", "natural", "index")}
+           ("input", "target", "corrupt", "mask", "missing", "natural")}
+    out["index"] = torch.tensor([int(x["index"]) for x in items], dtype=torch.long)
     out["images"], out["bag"] = images, bag
     out["adv_id"] = [x["adv_id"] for x in items]
     return out

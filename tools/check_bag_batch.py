@@ -47,6 +47,9 @@ def main():
     b, n = batch["bag"].shape
     assert batch["images"].shape[:2] == (b, n), "images 与 bag mask 形状不一致"
     assert len(set(batch["adv_id"])) == b, "批内出现重复记录"
+    assert torch.is_tensor(batch["index"]) and batch["index"].dtype == torch.long, \
+        "collate 没把 index 变成张量"
+    assert torch.isfinite(batch["input"]).all(), "表格输入里有 NaN/Inf"
 
     loss, terms = model.pretrain_loss(batch)
     loss.backward()
