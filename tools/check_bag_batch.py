@@ -57,10 +57,14 @@ def main():
 
     with torch.no_grad():
         zi, _, z_all, owner = model.bag(batch["images"], batch["bag"])
-        flat = batch["images"].reshape(b * n, *batch["images"].shape[2:])[batch["bag"].reshape(-1)]
-        z, _ = model.image(flat)
-        manual = torch.stack([z[owner == i].mean(0) for i in range(b)])
-    assert torch.allclose(zi, manual, atol=1e-5), "bag 平均与手工平均不一致"
+    if getattr(model, "aggregate", "mean") == "mean":
+        with torch.no_grad():
+            flat = batch["images"].reshape(b * n, *batch["images"].shape[2:])[batch["bag"].reshape(-1)]
+            z, _ = model.image(flat)
+            manual = torch.stack([z[owner == i].mean(0) for i in range(b)])
+        assert torch.allclose(zi, manual, atol=1e-5), "bag 平均与手工平均不一致"
+    else:
+        assert torch.isfinite(zi).all(), "注意力聚合出现 NaN/Inf"
     assert sorted(owner.unique().tolist()) == list(range(b)), "owner 未覆盖全部记录"
     assert (owner.bincount() == batch["bag"].sum(1)).all(), "owner 计数与 bag 张数不符"
 

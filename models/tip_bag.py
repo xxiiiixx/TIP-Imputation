@@ -8,24 +8,51 @@ ITM 用池化后的空间网格，MTR 仍只监督人工遮盖的表格单元。
 """
 
 import torch
+from torch import nn
 
 from .losses import contrastive, multi_positive, reconstruction
 from .tip import TIP
 
 
+def _segment_softmax(scores, owner, b):
+    """按 owner 分组做 softmax；空组（不该出现）结果为 0，不会出 NaN。"""
+    mx = torch.zeros(b, device=scores.device, dtype=scores.dtype).scatter_reduce_(
+        0, owner, scores, "amax", include_self=False
+    )
+    w = (scores - mx[owner]).exp()
+    denom = torch.zeros(b, device=scores.device, dtype=scores.dtype).index_add_(0, owner, w)
+    return w / denom[owner].clamp_min(1e-12)
+
+
 class TIPBag(TIP):
     """一条记录一个样本的 TIP；batch 里每个元素是一条记录。"""
+
+    def __init__(self, cfg, metadata):
+        super().__init__(cfg, metadata)
+        # aggregate: mean（基线）或 attention（M1：按图打权重，不再等权平均）
+        self.aggregate = cfg["model"].get("aggregate", "mean")
+        if self.aggregate == "attention":
+            p = cfg["model"]["projection_dim"]
+            self.bag_attention = nn.Sequential(
+                nn.Linear(p, max(p // 2, 1)), nn.Tanh(), nn.Linear(max(p // 2, 1), 1)
+            )
 
     def bag(self, images, mask):
         """images [B,n,3,H,W]、mask [B,n] → (bag 特征 [B,P], bag 网格 [B,2048,h,w],
         逐图特征 [M,P], 每张图所属记录 [M])。空位不参与编码，也不参与平均。"""
         b, n = mask.shape
         flat = mask.reshape(-1)
+        counts = mask.sum(1)
         z, f = self.image(images.reshape(b * n, *images.shape[2:])[flat])
-        owner = torch.arange(b, device=mask.device).repeat_interleave(mask.sum(1))
+        owner = torch.arange(b, device=mask.device).repeat_interleave(counts)
+        if self.aggregate == "attention":
+            w = _segment_softmax(self.bag_attention(z).squeeze(-1), owner, b)
+            zbag = z.new_zeros(b, z.shape[1]).index_add_(0, owner, z * w[:, None])
+            fbag = f.new_zeros(b, *f.shape[1:]).index_add_(0, owner, f * w[:, None, None, None])
+            return zbag, fbag, z, owner
         zbag = z.new_zeros(b, z.shape[1]).index_add_(0, owner, z)
         fbag = f.new_zeros(b, *f.shape[1:]).index_add_(0, owner, f)
-        count = mask.sum(1).clamp_min(1).to(z.dtype)
+        count = counts.clamp_min(1).to(z.dtype)
         return zbag / count[:, None], fbag / count[:, None, None, None], z, owner
 
     def predict_bag(self, images, mask, values, missing):

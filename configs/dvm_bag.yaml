@@ -16,6 +16,7 @@ prepare:
 
 model:
   kind: bag                        # TIPBag：图像池化后与表格做对比
+  aggregate: mean                  # mean（M0 基线）| attention（M1：按图打权重）
 
 loss:
   image_aux_weight: 0.5            # 图像级多正样本 ITC 的权重；0 = 只算 bag 级
