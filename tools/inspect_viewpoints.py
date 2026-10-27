@@ -67,8 +67,19 @@ def read_manifest(root, split):
 
 
 def image_name_of(npy_path):
-    """manifest 的 image_npy 以 Image_name 为文件名，去掉 .npy 还原。"""
+    """manifest 的 image_npy 以 Image_name 为文件名，去掉 .npy 还原（兜底用）。"""
     return Path(str(npy_path)).name[:-4]
+
+
+def image_name_from_sample_id(sample_id, adv_id):
+    """sample_id = Adv_ID$$Image_name，减掉 Adv_ID 前缀就是 Image_name 原值。
+
+    比从 npy 路径反推可靠：Image_name 里带扩展名或带点号时，路径反推会被
+    `with_suffix(".npy")` 改掉，名字就对不上了。
+    """
+    prefix = adv_id + "$$"
+    text = str(sample_id)
+    return text[len(prefix):] if text.startswith(prefix) else None
 
 
 def record_stats(frame, key="Adv_ID", value="view"):
@@ -124,11 +135,17 @@ def bag_viewpoints(cfg):
         manifest = read_manifest(cfg["data"]["root"], split)
         if "adv_id" not in manifest.columns:
             raise SystemExit("bag 口径需要 bag 产物（manifest 里有 adv_id 列）")
-        part = pd.DataFrame({
-            "Adv_ID": manifest["adv_id"].astype(str),
-            "Image_name": manifest["image_npy"].map(image_name_of),
-            "split": split,
-        })
+        adv = manifest["adv_id"].astype(str)
+        sid = manifest["sample_id"].astype(str)
+        derived = pd.Series(
+            [image_name_from_sample_id(s, a) for s, a in zip(sid, adv)],
+            index=manifest.index, dtype="object",
+        )
+        npy_name = manifest["image_npy"].map(image_name_of)
+        # 依次回退：sample_id 反推 → npy 文件名 → 去掉最后一个点号后缀
+        name = derived.where(derived.isin(mapping.index), npy_name)
+        name = name.where(name.isin(mapping.index), npy_name.str.rsplit(".", n=1).str[0])
+        part = pd.DataFrame({"Adv_ID": adv, "Image_name": name, "split": split})
         part["view"] = part["Image_name"].map(mapping)
         frames.append(part)
     frame = pd.concat(frames, ignore_index=True)
@@ -136,8 +153,12 @@ def bag_viewpoints(cfg):
     out = record_stats(frame, key="Adv_ID", value="view")
     out["records_by_split"] = {s: int((f["Adv_ID"].nunique())) for s, f in zip(SPLITS, frames)}
     out["rows_by_split"] = {s: int(len(f)) for s, f in zip(SPLITS, frames)}
-    # 视角为空是"匹配上了但没标注"，不能算成匹配失败。
-    out["unmatched_images"] = int((~frame["Image_name"].isin(mapping.index)).sum())
+    # 两种"没有视角"要分开：名字在 Image_table 里但没标注，和名字根本匹配不上。
+    matched = frame["Image_name"].isin(mapping.index)
+    out["unmatched_images"] = int((~matched).sum())
+    out["matched_but_empty_viewpoint"] = int((matched & frame["view"].isna()).sum())
+    # 空视角占比只在"匹配上"的行里算，否则匹配失败会伪装成"没标注"。
+    out["empty_viewpoint_share"] = float(frame.loc[matched, "view"].isna().mean()) if matched.any() else None
     out["image_name_conflicts"] = conflicts
     out["note"] = "bag：manifest 里实际进训练的图，按 adv_id 聚合"
     return out
@@ -217,6 +238,27 @@ def redundancy_stats(cfg, max_records=400, seed=2022):
     }
 
 
+def image_root_stats(cfg, sample=200, seed=2022):
+    """manifest 里的 .npy 在 image_root 下到底存不存在——冗余统计跳过的原因。"""
+    manifest = read_manifest(cfg["data"]["root"], "train")
+    root = Path(cfg["data"]["image_root"])
+    rng = np.random.default_rng(seed)
+    picks = np.sort(rng.choice(len(manifest), size=min(sample, len(manifest)), replace=False))
+    rows = manifest.iloc[picks]
+    exists = [(root / p).exists() for p in rows["image_npy"]]
+    examples = [
+        {"sample_id": str(r["sample_id"]), "image_npy": str(r["image_npy"]),
+         "resolved": str(root / r["image_npy"]), "exists": bool(e)}
+        for (_, r), e in zip(rows.head(3).iterrows(), exists[:3])
+    ]
+    return {
+        "image_root": str(root),
+        "rows_checked": int(len(rows)),
+        "share_exists": float(np.mean(exists)) if exists else None,
+        "examples": examples,
+    }
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", default="configs/dvm_bag.yaml")
@@ -238,9 +280,18 @@ def main():
             print(f"[{label}] 每记录不同视角数 {v['distinct_viewpoints_per_record']}")
             print(f"[{label}] 最常见组合 {v['top_combinations'][:3]}")
         print(f"[bag] 匹配不到 Image_table 的图 {out['bag']['unmatched_images']}，"
+              f"匹配上但视角为空 {out['bag']['matched_but_empty_viewpoint']}，"
               f"同名图视角冲突 {out['bag']['image_name_conflicts']}")
     if a.mode in ("redundancy", "both"):
-        out["redundancy"] = redundancy_stats(read_config(a.config), max_records=a.max_records)
+        cfg = read_config(a.config)
+        out["images_on_disk"] = image_root_stats(cfg)
+        d = out["images_on_disk"]
+        print(f"[磁盘] {d['rows_checked']} 行抽样里 {d['share_exists']:.1%} 的 .npy 存在于 "
+              f"{d['image_root']}")
+        if d["share_exists"] < 0.99:
+            for e in d["examples"]:
+                print(f"[磁盘] 例：{e['resolved']} exists={e['exists']}")
+        out["redundancy"] = redundancy_stats(cfg, max_records=a.max_records)
         r = out["redundancy"]
         print(f"[冗余] 抽 {r['records_sampled']} 条记录：bag 内 {r['within_bag_cosine_mean']:.3f} "
               f"vs 跨 bag {r['between_bag_cosine_mean']:.3f}（比值 {r['ratio_within_over_between']:.2f}）")
