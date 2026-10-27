@@ -284,7 +284,12 @@ def embedding_redundancy(cfg, checkpoint, max_records=400, seed=2022, batch=16):
     state = torch.load(checkpoint, map_location="cpu")
     state = state.get("state_dict", state) if isinstance(state, dict) else state
     stripped = {k[len("model."):]: v for k, v in state.items() if str(k).startswith("model.")}
-    loaded, unexpected = model.load_state_dict(stripped or state, strict=False)
+    missing, unexpected = model.load_state_dict(stripped or state, strict=False)
+    if len(missing) or len(unexpected):
+        raise SystemExit(
+            f"checkpoint 与模型结构不匹配，特征不可信：缺 {len(missing)} 个键"
+            f"（如 {list(missing)[:3]}），多 {len(unexpected)} 个键（如 {list(unexpected)[:3]}）"
+        )
     model.eval()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model.to(device)
