@@ -254,6 +254,95 @@ def redundancy_stats(cfg, max_records=400, seed=2022):
     }
 
 
+def _bags(manifest, seed, max_records, min_images=2):
+    """按 adv_id 分组，抽至多 max_records 条记录，每条最多取 4 张图的 manifest 行号。"""
+    if "adv_id" not in manifest.columns:
+        raise SystemExit("该统计需要 bag 产物（manifest 里有 adv_id 列）")
+    adv = manifest["adv_id"].astype(str).tolist()
+    groups = {}
+    for row, key in enumerate(adv):
+        groups.setdefault(key, []).append(row)
+    eligible = [k for k, v in groups.items() if len(v) >= min_images]
+    rng = np.random.default_rng(seed)
+    n_pick = min(max_records, len(eligible))
+    picked = rng.choice(len(eligible), size=n_pick, replace=False)
+    return [groups[eligible[int(i)]][:4] for i in picked]
+
+
+def embedding_redundancy(cfg, checkpoint, max_records=400, seed=2022, batch=16):
+    """用预训练图像编码器替代颜色直方图：bag 内 / 跨 bag 余弦。
+
+    分两个空间报：projector 输出（ITC 实际度量相似度的空间）与 ResNet 池化特征。
+    """
+    import torch
+    from common import make_model
+    from data.dvm import build_transforms, image_source, load_metadata, read_pixels
+
+    d = cfg["data"]
+    meta = load_metadata(d["root"])
+    model = make_model(cfg, meta)
+    state = torch.load(checkpoint, map_location="cpu")
+    state = state.get("state_dict", state) if isinstance(state, dict) else state
+    stripped = {k[len("model."):]: v for k, v in state.items() if str(k).startswith("model.")}
+    loaded, unexpected = model.load_state_dict(stripped or state, strict=False)
+    model.eval()
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model.to(device)
+
+    _, resize = build_transforms(d)
+    manifest = read_manifest(d["root"], "train")
+    groups = _bags(manifest, seed, max_records)
+
+    def embed(rows):
+        tensors = []
+        for r in rows:
+            pixels_ = read_pixels(image_source(d, manifest.image_npy.iloc[r]))
+            resized = resize(image=pixels_)["image"]
+            tensors.append(torch.from_numpy(resized.copy()).permute(2, 0, 1).float() / 255)
+        with torch.no_grad():
+            z, f = model.image(torch.stack(tensors).to(device))
+            z = torch.nn.functional.normalize(z, dim=1)
+            pooled = torch.nn.functional.normalize(f.mean((2, 3)), dim=1)
+        return z.cpu().numpy(), pooled.cpu().numpy()
+
+    out, dims = {}, {}
+    for space in ("projection", "pooled"):
+        within, bags, skipped = [], [], 0
+        for rows in groups:
+            try:
+                z, pooled = embed(rows)
+            except FileNotFoundError:
+                skipped += 1
+                continue
+            vecs = z if space == "projection" else pooled
+            dims.setdefault(space, int(vecs.shape[1]))
+            bags.append(vecs.mean(axis=0))
+            for i in range(len(vecs)):
+                for j in range(i + 1, len(vecs)):
+                    within.append(float(vecs[i] @ vecs[j]))
+        between = []
+        if len(bags) >= 2:
+            rng = np.random.default_rng(seed)
+            for _ in range(max(len(within), 1)):
+                i, j = rng.choice(len(bags), size=2, replace=False)
+                between.append(float(bags[int(i)] @ bags[int(j)]))
+        w = float(np.mean(within)) if within else float("nan")
+        b = float(np.mean(between)) if between else float("nan")
+        out[space] = {
+            "records_sampled": len(bags),
+            "within_bag_cosine_mean": w,
+            "between_bag_cosine_mean": b,
+            "ratio_within_over_between": (w / b) if b else None,
+            "within_p10_p50_p90": [float(np.percentile(within, q)) for q in (10, 50, 90)] if within else None,
+            "dim": dims.get(space),
+        }
+        skipped_total = skipped
+    out["records_skipped_missing_image"] = skipped_total
+    out["checkpoint"] = str(checkpoint)
+    out["note"] = "编码器特征余弦；两个空间分别报，不混用"
+    return out
+
+
 def image_root_stats(cfg, sample=200, seed=2022):
     """manifest 里的图在 image_root 下能不能读到——分别数 .npy 与 .jpg。"""
     manifest = read_manifest(cfg["data"]["root"], "train")
@@ -282,8 +371,9 @@ def image_root_stats(cfg, sample=200, seed=2022):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", default="configs/dvm_bag.yaml")
-    p.add_argument("--mode", choices=("viewpoints", "redundancy", "both"), default="both")
+    p.add_argument("--mode", choices=("viewpoints", "redundancy", "embedding", "both"), default="both")
     p.add_argument("--max-records", type=int, default=400, help="冗余统计抽多少条记录")
+    p.add_argument("--checkpoint", help="--mode embedding 需要：预训练权重，用它抽图像特征")
     p.add_argument("--json", help="把结果写到这个路径")
     a = p.parse_args()
 
@@ -317,6 +407,20 @@ def main():
               f"vs 跨 bag {r['between_bag_cosine_mean']:.3f}（比值 {r['ratio_within_over_between']:.2f}）")
         if r["records_skipped_missing_image"]:
             print(f"[冗余] 跳过 {r['records_skipped_missing_image']} 条（图读不到）")
+
+    if a.mode == "embedding":
+        if not a.checkpoint:
+            raise SystemExit("--mode embedding 需要 --checkpoint <best.ckpt>")
+        cfg = read_config(a.config)
+        e = embedding_redundancy(cfg, a.checkpoint, max_records=a.max_records)
+        out["embedding"] = e
+        for space in ("projection", "pooled"):
+            s = e[space]
+            print(f"[特征/{space} {s['dim']}d] bag 内 {s['within_bag_cosine_mean']:.3f} vs "
+                  f"跨 bag {s['between_bag_cosine_mean']:.3f}（比值 {s['ratio_within_over_between']:.2f}）"
+                  f"  记录 {s['records_sampled']}")
+        if e["records_skipped_missing_image"]:
+            print(f"[特征] 跳过 {e['records_skipped_missing_image']} 条（图读不到）")
 
     if a.json:
         Path(a.json).write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
