@@ -95,4 +95,8 @@ class TIPBag(TIP):
             on_epoch=True,
             batch_size=len(batch["images"]),
         )
+        # 每 20 步落一个点：epoch 级日志一条曲线只有一个点，看不出趋势。
+        if split == "train" and self.global_step % 20 == 0:
+            self.log("train/step_loss", loss, on_step=True, on_epoch=False,
+                     batch_size=len(batch["images"]))
         return loss
