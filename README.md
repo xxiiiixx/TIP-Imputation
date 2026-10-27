@@ -35,14 +35,14 @@ PyTorch 2.5.1、torchvision 0.20.1、Lightning 2.5.0.post0。GPU 环境使用与
 |---|---|
 | `prepare.raw_root` | 原始 DVM，包含 `tables_V2.0/` |
 | `data.root` | 处理后的表格、观测 Mask、manifest 和 metadata |
-| `data.image_root` | 按 DVM 原目录保存的逐图像素 `.npy` |
+| `data.image_root` | 逐图像素目录；`data.image_format` 决定读 `.npy` 还是同名 `.jpg`（`auto` 缺省：有 `.npy` 用 `.npy`，没有就读 `.jpg`） |
 | `output` | TIP 预训练输出 |
 | `experiments.pretrained_checkpoint` | 两个评测实验共用的 TIP 权重 |
 | `experiments.*.evaluation_output` | 各实验评测目录 |
 
 `data.root` 包含 `metadata.json`，以及 train/val/test 各自的 `*_values.npy`、`*_observed.npy`、`*_manifest.csv`。values 为 float32 `[样本数,17]`，observed 为 bool；manifest 的每一行与表格数组一一对应。
 
-图像 `.npy` 是 uint8 `[H,W,3]` RGB 像素，ResNet50 在前向中提取空间特征。Notebook 复用现有 `.npy`，缺少时从同名 JPG 转换。
+图像像素是 uint8 `[H,W,3]` RGB，ResNet50 在前向中提取空间特征。图片可以直接从同名 JPG 解码（`data.image_format: jpg`/`auto`），不必先转成 `.npy`；转 `.npy` 只换来更快的读取，代价是每张约 270 KB 的磁盘占用。
 
 完整样本协议 `raw_complete_case_train_only_v3`：关联四个尺寸后，删除任一输入字段缺失的广告，再筛选车型；按车型分层划分 40/10/50。词表和标准化统计只在训练集拟合。验证/测试出现词表外类别时，编码位置标为不可观测，不纳入评分。
 

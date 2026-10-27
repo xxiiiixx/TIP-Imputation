@@ -13,7 +13,7 @@
 | 7 | `common.py`、`train.py` | 配置解析、初始化/续训、Lightning 和 CSV 日志 |
 | 8 | `evaluate.py` | 统一 Mask 评测与 `mean` / `tip_direct` 两个参照 |
 
-`tools/convert_images.py` 和 `tools/inspect_data.py` 是 Notebook 复用的数据准备函数。模型与评测不依赖 Hydra、WandB 或注册表。
+`tools/inspect_data.py` 是 Notebook 复用的数据准备函数，`tools/inspect_viewpoints.py` 是 S1 诊断脚本。模型与评测不依赖 Hydra、WandB 或注册表。
 
 ## 2. 数据与 TIP
 

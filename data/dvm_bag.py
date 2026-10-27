@@ -9,7 +9,6 @@
 """
 
 from collections import OrderedDict
-from pathlib import Path
 
 import numpy as np
 import pytorch_lightning as pl
@@ -19,6 +18,7 @@ from torch.utils.data import DataLoader, Dataset
 from .dvm import (
     build_transforms,
     evaluation_mask,
+    image_source,
     load_image,
     load_metadata,
     read_split,
@@ -81,7 +81,7 @@ class DVMBagDataset(Dataset):
         zero = self.evaluation and self.cfg["evaluation"]["image"] == "zero"
         images = [
             load_image(
-                Path(self.d["image_root"]) / self.paths[row],
+                image_source(self.d, self.paths[row]),
                 self.augment,
                 self.resize,
                 self.training,

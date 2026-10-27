@@ -1,10 +1,11 @@
-"""DVM 唯一运行格式：float32 表格、bool 观测掩码、逐图 RGB 像素 .npy。"""
+"""DVM 唯一运行格式：float32 表格、bool 观测掩码、逐图 RGB 像素（.npy 或 .jpg）。"""
 
 from pathlib import Path
 import json
 import random
 import numpy as np
 import torch
+from PIL import Image
 from torch.utils.data import Dataset, DataLoader
 import pytorch_lightning as pl
 import albumentations as A
@@ -153,11 +154,44 @@ def tabular_inputs(x_row, observed_row, rng, d, marginals, fixed_mask=None):
     }
 
 
+def image_source(d, relative):
+    """把 manifest 里的 .npy 相对路径解析成真正要读的文件。
+
+    d["image_format"]：npy 只读 .npy；jpg 只读同名 .jpg；auto（默认）优先 .npy，
+    不存在就用 .jpg。不预先把 jpg 全转成 npy 时用 jpg/auto，省磁盘。
+    """
+    path = Path(d["image_root"]) / relative
+    fmt = d.get("image_format", "auto")
+    if fmt == "npy":
+        return path
+    jpeg = path.with_suffix(".jpg")
+    if fmt == "jpg" or not path.exists():
+        return jpeg
+    return path
+
+
+def read_pixels(path):
+    """读成 uint8 HWC RGB：.npy 直接映射，图片格式交给 PIL。"""
+    path = Path(path)
+    if path.suffix == ".npy":
+        return np.load(path, allow_pickle=False)
+    with Image.open(path) as handle:
+        return np.asarray(handle.convert("RGB"))
+
+
 def load_image(path, augment, resize, training, d, zero=False):
     """读 uint8 HWC RGB 并存成 [3,H,W] float。
 
     预训练保留官方强增强；评测只用 resize，以免改变待填的车身颜色。"""
-    image = np.load(path, allow_pickle=False)
+    try:
+        image = read_pixels(path)
+    except (OSError, ValueError):
+        # 上次磁盘写满可能留下半截 .npy；退回同名 jpg，不让整轮训练崩在这里。
+        jpeg = Path(path).with_suffix(".jpg")
+        if Path(path).suffix == ".npy" and jpeg.exists():
+            image = read_pixels(jpeg)
+        else:
+            raise
     if image.dtype != np.uint8 or image.ndim != 3 or image.shape[-1] != 3:
         raise ValueError(
             f"{path}: requires uint8 HWC RGB pixels, got {image.shape}, {image.dtype}; inspect source before converting."
@@ -216,7 +250,7 @@ class DVMDataset(Dataset):
             self.fixed_mask[i] if self.evaluation else None,
         )
         out["image"] = load_image(
-            Path(self.d["image_root"]) / self.paths[self.image_indices[i]],
+            image_source(self.d, self.paths[self.image_indices[i]]),
             self.augment,
             self.resize,
             self.training,

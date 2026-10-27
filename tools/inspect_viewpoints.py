@@ -28,6 +28,7 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -176,8 +177,23 @@ def surviving_ids(root, splits=SPLITS):
     return ids
 
 
+def pixels(path):
+    """读 uint8 HWC RGB：优先 .npy，不存在或半截就退回同名 .jpg。"""
+    path = Path(path)
+    if path.suffix == ".npy":
+        try:
+            return np.load(path, allow_pickle=False)
+        except (OSError, ValueError):
+            pass
+    jpeg = path.with_suffix(".jpg")
+    if jpeg.exists():
+        with Image.open(jpeg) as handle:
+            return np.asarray(handle.convert("RGB"))
+    raise FileNotFoundError(str(path))
+
+
 def histogram(path, bins=BINS):
-    arr = np.load(path, allow_pickle=False)
+    arr = pixels(path)
     flat = arr.reshape(-1, arr.shape[-1]) if arr.ndim == 3 else arr.reshape(-1, 1)
     out = []
     for c in range(min(3, flat.shape[1])):
@@ -239,22 +255,26 @@ def redundancy_stats(cfg, max_records=400, seed=2022):
 
 
 def image_root_stats(cfg, sample=200, seed=2022):
-    """manifest 里的 .npy 在 image_root 下到底存不存在——冗余统计跳过的原因。"""
+    """manifest 里的图在 image_root 下能不能读到——分别数 .npy 与 .jpg。"""
     manifest = read_manifest(cfg["data"]["root"], "train")
     root = Path(cfg["data"]["image_root"])
     rng = np.random.default_rng(seed)
     picks = np.sort(rng.choice(len(manifest), size=min(sample, len(manifest)), replace=False))
     rows = manifest.iloc[picks]
-    exists = [(root / p).exists() for p in rows["image_npy"]]
+    has_npy = [(root / p).exists() for p in rows["image_npy"]]
+    has_jpg = [(root / p).with_suffix(".jpg").exists() for p in rows["image_npy"]]
+    readable = [n or j for n, j in zip(has_npy, has_jpg)]
     examples = [
         {"sample_id": str(r["sample_id"]), "image_npy": str(r["image_npy"]),
-         "resolved": str(root / r["image_npy"]), "exists": bool(e)}
-        for (_, r), e in zip(rows.head(3).iterrows(), exists[:3])
+         "npy": bool(n), "jpg": bool(j), "readable": bool(n or j)}
+        for (_, r), n, j in zip(rows.head(3).iterrows(), has_npy[:3], has_jpg[:3])
     ]
     return {
         "image_root": str(root),
         "rows_checked": int(len(rows)),
-        "share_exists": float(np.mean(exists)) if exists else None,
+        "share_npy": float(np.mean(has_npy)) if has_npy else None,
+        "share_jpg": float(np.mean(has_jpg)) if has_jpg else None,
+        "share_readable": float(np.mean(readable)) if readable else None,
         "examples": examples,
     }
 

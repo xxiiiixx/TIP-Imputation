@@ -14,6 +14,7 @@ early_stopping:
 data:
   image_root: /backup01/caiwang/DVM/resized_DVM
   image_size: 128
+  image_format: auto               # npy / jpg / auto：auto 优先读 .npy，缺失就读同名 .jpg
   num_workers: 10
   pin_memory: true
   corruption_rate: 0.3             # ITC 负样本的替换率（换成本字段训练集边缘分布）
