@@ -1,11 +1,15 @@
 """S1 诊断：视角结构与 bag 内图像冗余。
 
-只读，不改任何数据。回答两个问题：
+只读，不改任何数据。回答三个问题：
 
-1. `Predicted_viewpoint` 在筛选后的记录里是什么分布？同一记录的多张图是否只是
-   同一视角的重复（若如此，多图没有"视角互补"可言，H2 直接死）。
-2. bag 内的图像彼此有多像？用颜色直方图余弦做代理（不需要模型）：若 bag 内相似度
-   与跨 bag 相似度几乎相同，说明"多图"本身就是重复证据，均值池化只是多算几遍。
+1. **可用的**视角结构是什么？`Predicted_viewpoint` 在筛选后的记录里怎么分布，
+   一条记录总共有几张图（pool 口径，来自 Image_table）。
+2. **实际进训练的** bag 里视角是否真的不同？同一记录的 ≤k_max 张图若大多是同一
+   视角，多图就没有"视角互补"可言，H1 直接死（bag 口径，来自 manifest）。
+3. bag 内的图像彼此有多像？用颜色直方图余弦做代理（不需要模型）：若 bag 内相似度
+   与跨 bag 相似度几乎相同，说明"多图"本身就是重复证据。
+
+pool 与 bag 必须分开报：前者说数据里有几张，后者说模型实际看到几张。
 
 用法（在仓库根目录）：
 
@@ -30,11 +34,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import read_config  # noqa: E402
 
 IMAGE_TABLE = "Image_table.csv"
+BINS = 8
+SPLITS = ("train", "val", "test")
 
 
 def read_image_table(raw_root):
     """直接读原始 Image_table（不 import prepare：那条链会连带拉进 torch/sklearn）。"""
-    return pd.read_csv(Path(raw_root) / IMAGE_TABLE)
+    frame = pd.read_csv(Path(raw_root) / IMAGE_TABLE)
+    frame.columns = frame.columns.str.strip()
+    frame["Adv_ID"] = (
+        frame["Image_ID"].astype(str).str.split("$$", regex=False).str[:2].str.join("$$")
+    )
+    return frame
 
 
 def read_manifest(root, split):
@@ -42,10 +53,84 @@ def read_manifest(root, split):
     return pd.read_csv(Path(root) / f"{split}_manifest.csv", dtype=str, keep_default_na=False)
 
 
-BINS = 8
+def image_name_of(npy_path):
+    """manifest 的 image_npy 以 Image_name 为文件名，去掉 .npy 还原。"""
+    return Path(str(npy_path)).name[:-4]
 
 
-def surviving_ids(root, splits=("train", "val", "test")):
+def record_stats(frame, key="Adv_ID", value="view"):
+    """按记录聚合视角：每记录的不同视角数、是否全部同视角、最常见组合。"""
+    filled = frame[value].fillna("<空>").astype(str)
+    frame = frame.assign(view=filled)
+    per_record = frame.groupby(key)["view"].apply(lambda s: tuple(sorted(s)))
+    n_distinct = per_record.apply(lambda t: len(set(t)))
+    n_images = per_record.apply(len)
+    combos = Counter(per_record.tolist())
+    total = len(per_record)
+    return {
+        "records": int(total),
+        "images": int(len(frame)),
+        "images_per_record_mean": float(n_images.mean()) if total else None,
+        "images_per_record_p50_p90_p99": (
+            [float(x) for x in np.percentile(n_images, [50, 90, 99])] if total else None
+        ),
+        "viewpoint_marginal_top": Counter(filled.tolist()).most_common(12),
+        "distinct_viewpoints_per_record": {
+            str(k): int(v) for k, v in n_distinct.value_counts().sort_index().items()
+        },
+        "share_records_single_image": float((n_images == 1).mean()) if total else None,
+        "share_records_all_same_viewpoint": float(
+            (n_distinct[n_images > 1] == 1).mean()
+        ) if total and (n_images > 1).any() else None,
+        "top_combinations": [
+            {"combination": list(c), "records": n} for c, n in combos.most_common(10)
+        ],
+        "empty_viewpoint_share": float((filled == "<空>").mean()) if len(filled) else None,
+    }
+
+
+def pool_viewpoints(cfg):
+    """pool 口径：筛选后记录在 Image_table 里的全部图像。"""
+    images = read_image_table(cfg["prepare"]["raw_root"])
+    keep = surviving_ids(cfg["data"]["root"])
+    sub = images[images["Adv_ID"].isin(keep)]
+    out = record_stats(sub, key="Adv_ID", value="Predicted_viewpoint")
+    out["note"] = "pool：这些记录在 Image_table 里总共有的图，不含 k_max 抽样"
+    return out
+
+
+def bag_viewpoints(cfg):
+    """bag 口径：manifest 里实际进训练的 ≤k_max 行，逐行匹配视角。"""
+    images = read_image_table(cfg["prepare"]["raw_root"])
+    name = images["Image_name"].astype(str)
+    conflicts = int((images.groupby(name)["Predicted_viewpoint"].nunique() > 1).sum())
+    mapping = pd.Series(images["Predicted_viewpoint"].values, index=name.values)
+
+    frames = []
+    for split in SPLITS:
+        manifest = read_manifest(cfg["data"]["root"], split)
+        if "adv_id" not in manifest.columns:
+            raise SystemExit("bag 口径需要 bag 产物（manifest 里有 adv_id 列）")
+        part = pd.DataFrame({
+            "Adv_ID": manifest["adv_id"].astype(str),
+            "Image_name": manifest["image_npy"].map(image_name_of),
+            "split": split,
+        })
+        part["view"] = part["Image_name"].map(mapping)
+        frames.append(part)
+    frame = pd.concat(frames, ignore_index=True)
+
+    out = record_stats(frame, key="Adv_ID", value="view")
+    out["records_by_split"] = {s: int((f["Adv_ID"].nunique())) for s, f in zip(SPLITS, frames)}
+    out["rows_by_split"] = {s: int(len(f)) for s, f in zip(SPLITS, frames)}
+    # 视角为空是"匹配上了但没标注"，不能算成匹配失败。
+    out["unmatched_images"] = int((~frame["Image_name"].isin(mapping.index)).sum())
+    out["image_name_conflicts"] = conflicts
+    out["note"] = "bag：manifest 里实际进训练的图，按 adv_id 聚合"
+    return out
+
+
+def surviving_ids(root, splits=SPLITS):
     """预处理产物里真正留下来的 Adv_ID（最终样本集，不是 Image_table 全集）。"""
     ids = set()
     for split in splits:
@@ -55,44 +140,6 @@ def surviving_ids(root, splits=("train", "val", "test")):
         else:  # 1:1 产物没有 adv_id 列，用 sample_id 的前两段还原
             ids.update(manifest["sample_id"].astype(str).str.split("$$").str[:2].str.join("$$"))
     return ids
-
-
-def viewpoint_stats(cfg_path):
-    cfg = read_config(cfg_path)
-    data = cfg["data"]
-    raw = Path(cfg["prepare"]["raw_root"])
-    images = read_image_table(raw)
-    images = images.copy()
-    images["Adv_ID"] = images["Image_ID"].astype(str).str.split("$$", regex=False).str[:2].str.join("$$")
-    keep = surviving_ids(data["root"])
-    sub = images[images["Adv_ID"].isin(keep)]
-
-    views = sub["Predicted_viewpoint"].astype("object")
-    filled = views.fillna("<空>").astype(str)
-    marginal = Counter(filled.tolist())
-
-    groups = sub.assign(_v=filled).groupby("Adv_ID")["_v"]
-    per_record = groups.apply(lambda s: tuple(sorted(s)))
-    n_distinct = per_record.apply(lambda t: len(set(t)))
-    n_images = per_record.apply(len)
-
-    combos = Counter(per_record.tolist())
-    single_view = float((n_distinct == 1).mean()) if len(per_record) else float("nan")
-
-    return {
-        "records": int(len(per_record)),
-        "images": int(len(sub)),
-        "images_per_record_mean": float(n_images.mean()) if len(per_record) else None,
-        "viewpoint_marginal_top": marginal.most_common(12),
-        "distinct_viewpoints_per_record": {
-            str(k): int(v) for k, v in n_distinct.value_counts().sort_index().items()
-        },
-        "share_records_all_same_viewpoint": single_view,
-        "top_combinations": [
-            {"combination": list(c), "records": n} for c, n in combos.most_common(10)
-        ],
-        "empty_viewpoint_share": float((filled == "<空>").mean()) if len(filled) else None,
-    }
 
 
 def histogram(path, bins=BINS):
@@ -107,10 +154,9 @@ def histogram(path, bins=BINS):
     return vec / norm if norm else vec
 
 
-def redundancy_stats(cfg_path, max_records=400, seed=2022):
-    cfg = read_config(cfg_path)
-    data = cfg["data"]
-    manifest = read_manifest(data["root"], "train")
+def redundancy_stats(cfg, max_records=400, seed=2022):
+    """bag 内两两余弦 vs 不同 bag 均值向量之间的余弦。"""
+    manifest = read_manifest(cfg["data"]["root"], "train")
     if "adv_id" not in manifest.columns:
         raise SystemExit("冗余统计需要 bag 产物（manifest 里有 adv_id 列）")
     adv = manifest["adv_id"].astype(str).tolist()
@@ -120,33 +166,40 @@ def redundancy_stats(cfg_path, max_records=400, seed=2022):
         groups.setdefault(key, []).append(row)
     eligible = [k for k, v in groups.items() if len(v) >= 2]
     rng = np.random.default_rng(seed)
-    picked = rng.choice(len(eligible), size=min(max_records, len(eligible)), replace=False)
+    n_pick = min(max_records, len(eligible))
+    picked = rng.choice(len(eligible), size=n_pick, replace=False)
 
-    root = Path(data["image_root"])
-    within, bag_vectors = [], []
+    root = Path(cfg["data"]["image_root"])
+    within, bag_vectors, skipped = [], [], 0
     for idx in picked:
-        key = eligible[int(idx)]
-        rows = groups[key][:4]
-        vecs = [histogram(root / paths[r]) for r in rows]
+        rows = groups[eligible[int(idx)]][:4]
+        try:
+            vecs = [histogram(root / paths[r]) for r in rows]
+        except FileNotFoundError:
+            skipped += 1
+            continue
         bag_vectors.append(np.mean(vecs, axis=0))
         for i in range(len(vecs)):
             for j in range(i + 1, len(vecs)):
                 within.append(float(vecs[i] @ vecs[j]))
 
     between = []
-    for _ in range(len(within)):
-        i, j = rng.integers(0, len(bag_vectors), size=2)
-        if i != j:
+    if len(bag_vectors) >= 2:
+        for _ in range(len(within) or 1):
+            i, j = rng.choice(len(bag_vectors), size=2, replace=False)
             between.append(float(bag_vectors[int(i)] @ bag_vectors[int(j)]))
 
     w = float(np.mean(within)) if within else float("nan")
     b = float(np.mean(between)) if between else float("nan")
     return {
-        "records_sampled": int(len(picked)),
+        "records_sampled": int(len(bag_vectors)),
+        "records_skipped_missing_image": int(skipped),
         "within_bag_cosine_mean": w,
         "between_bag_cosine_mean": b,
         "ratio_within_over_between": (w / b) if b else None,
-        "within_p10_p50_p90": [float(np.percentile(within, q)) for q in (10, 50, 90)] if within else None,
+        "within_p10_p50_p90": (
+            [float(np.percentile(within, q)) for q in (10, 50, 90)] if within else None
+        ),
         "note": "颜色直方图（8 bins/channel）余弦，仅作冗余代理；不替代编码器特征",
     }
 
@@ -161,14 +214,20 @@ def main():
 
     out = {"config": a.config}
     if a.mode in ("viewpoints", "both"):
-        out["viewpoints"] = viewpoint_stats(a.config)
-        v = out["viewpoints"]
-        print(f"[视角] 记录 {v['records']:,} / 图 {v['images']:,}，均值 {v['images_per_record_mean']:.2f} 张")
-        print(f"[视角] 全部同视角的记录占比 {v['share_records_all_same_viewpoint']:.1%}")
-        print(f"[视角] 每记录不同视角数 {v['distinct_viewpoints_per_record']}")
-        print(f"[视角] 最常见组合 {v['top_combinations'][:3]}")
+        out["pool"] = pool_viewpoints(read_config(a.config))
+        out["bag"] = bag_viewpoints(read_config(a.config))
+        for label in ("pool", "bag"):
+            v = out[label]
+            print(f"[{label}] 记录 {v['records']:,} / 图 {v['images']:,}，"
+                  f"均值 {v['images_per_record_mean']:.2f} 张")
+            print(f"[{label}] 单图记录 {v['share_records_single_image']:.1%}，"
+                  f"多图记录里全部同视角 {v['share_records_all_same_viewpoint']:.1%}")
+            print(f"[{label}] 每记录不同视角数 {v['distinct_viewpoints_per_record']}")
+            print(f"[{label}] 最常见组合 {v['top_combinations'][:3]}")
+        print(f"[bag] 匹配不到 Image_table 的图 {out['bag']['unmatched_images']}，"
+              f"同名图视角冲突 {out['bag']['image_name_conflicts']}")
     if a.mode in ("redundancy", "both"):
-        out["redundancy"] = redundancy_stats(a.config, max_records=a.max_records)
+        out["redundancy"] = redundancy_stats(read_config(a.config), max_records=a.max_records)
         r = out["redundancy"]
         print(f"[冗余] 抽 {r['records_sampled']} 条记录：bag 内 {r['within_bag_cosine_mean']:.3f} "
               f"vs 跨 bag {r['between_bag_cosine_mean']:.3f}（比值 {r['ratio_within_over_between']:.2f}）")
