@@ -269,10 +269,12 @@ def _bags(manifest, seed, max_records, min_images=2):
     return [groups[eligible[int(i)]][:4] for i in picked]
 
 
-def embedding_redundancy(cfg, checkpoint, max_records=400, seed=2022, batch=16):
+def embedding_redundancy(cfg, checkpoint, max_records=400, seed=2022, batch=16, split="train"):
     """用预训练图像编码器替代颜色直方图：bag 内 / 跨 bag 余弦。
 
     分两个空间报：projector 输出（ITC 实际度量相似度的空间）与 ResNet 池化特征。
+    split 默认为 train（该 split 的首图在 1:1 预训练里被见过，within 会被抬高）；
+    要判断"没见过的记录是否也这么接近"，传 test。
     """
     import torch
     from common import make_model
@@ -295,7 +297,7 @@ def embedding_redundancy(cfg, checkpoint, max_records=400, seed=2022, batch=16):
     model.to(device)
 
     _, resize = build_transforms(d)
-    manifest = read_manifest(d["root"], "train")
+    manifest = read_manifest(d["root"], split)
     groups = _bags(manifest, seed, max_records)
 
     def embed(rows):
@@ -344,6 +346,7 @@ def embedding_redundancy(cfg, checkpoint, max_records=400, seed=2022, batch=16):
         skipped_total = skipped
     out["records_skipped_missing_image"] = skipped_total
     out["checkpoint"] = str(checkpoint)
+    out["split"] = split
     out["note"] = "编码器特征余弦；两个空间分别报，不混用"
     return out
 
@@ -379,6 +382,8 @@ def main():
     p.add_argument("--mode", choices=("viewpoints", "redundancy", "embedding", "both"), default="both")
     p.add_argument("--max-records", type=int, default=400, help="冗余统计抽多少条记录")
     p.add_argument("--checkpoint", help="--mode embedding 需要：预训练权重，用它抽图像特征")
+    p.add_argument("--split", default="train", choices=("train", "val", "test"),
+                   help="--mode embedding 抽哪个 split 的记录；test 才是预训练没见过的记录")
     p.add_argument("--json", help="把结果写到这个路径")
     a = p.parse_args()
 
@@ -417,13 +422,13 @@ def main():
         if not a.checkpoint:
             raise SystemExit("--mode embedding 需要 --checkpoint <best.ckpt>")
         cfg = read_config(a.config)
-        e = embedding_redundancy(cfg, a.checkpoint, max_records=a.max_records)
+        e = embedding_redundancy(cfg, a.checkpoint, max_records=a.max_records, split=a.split)
         out["embedding"] = e
         for space in ("projection", "pooled"):
             s = e[space]
             print(f"[特征/{space} {s['dim']}d] bag 内 {s['within_bag_cosine_mean']:.3f} vs "
                   f"跨 bag {s['between_bag_cosine_mean']:.3f}（比值 {s['ratio_within_over_between']:.2f}）"
-                  f"  记录 {s['records_sampled']}")
+                  f"  记录 {s['records_sampled']}（{e['split']}）")
         if e["records_skipped_missing_image"]:
             print(f"[特征] 跳过 {e['records_skipped_missing_image']} 条（图读不到）")
 
