@@ -35,9 +35,32 @@ def main():
     """
     p = argparse.ArgumentParser()
     p.add_argument("--config", default="configs/dvm.yaml")
+    p.add_argument("--max-epochs", type=int, help="覆盖 trainer.max_epochs；短训时同时缩小 --warmup-epochs")
+    p.add_argument("--limit-train-batches", type=int, help="每轮最多走多少个 batch（短训用 500 之类）")
+    p.add_argument("--limit-val-batches", type=int, help="每轮最多验证多少个 batch")
+    p.add_argument("--warmup-epochs", type=float, help="覆盖 optim.warmup_epochs；cosine 终点跟着 max_epochs 走")
+    p.add_argument("--batch-size", type=int, help="覆盖 data.batch_size（bag 模式按记录数计）")
+    p.add_argument("--output", help="覆盖 output 目录")
+    p.add_argument("--seed", type=int, help="覆盖 seed")
     args = p.parse_args()
 
     cfg = read_config(args.config)
+    # 命令行覆盖：短训与换输出目录不必复制整份配置。
+    if args.max_epochs is not None:
+        cfg["trainer"]["max_epochs"] = args.max_epochs
+    if args.limit_train_batches is not None:
+        cfg["trainer"]["limit_train_batches"] = args.limit_train_batches
+    if args.limit_val_batches is not None:
+        cfg["trainer"]["limit_val_batches"] = args.limit_val_batches
+    if args.warmup_epochs is not None:
+        cfg["optim"]["warmup_epochs"] = args.warmup_epochs
+    if args.batch_size is not None:
+        cfg["data"]["batch_size"] = args.batch_size
+    if args.output is not None:
+        cfg["output"] = args.output
+    if args.seed is not None:
+        cfg["seed"] = args.seed
+
     # 在加载数据、权重及启动训练前拒绝复用已有目录，包括 resume。
     out = new_output_dir(cfg["output"])
 

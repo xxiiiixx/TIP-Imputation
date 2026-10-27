@@ -1,4 +1,4 @@
-# 三个配置共用的部分；dvm.yaml（官方 1:1）与 dvm_bag.yaml（bag）只写差异。
+# 两个配置共用的部分；dvm.yaml（官方 1:1）与 dvm_bag.yaml（bag）只写差异。
 # 读取时由 common.read_config 深合并：子文件的同名键覆盖本文件。
 
 seed: 2022
