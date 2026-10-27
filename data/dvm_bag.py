@@ -48,12 +48,18 @@ class DVMBagDataset(Dataset):
             groups.setdefault(key, []).append(row)
         self.records = list(groups)
         self.rows = [np.asarray(v) for v in groups.values()]
+        self.heads = np.asarray([v[0] for v in self.rows])
         self.ids = [self.manifest["sample_id"].iloc[v[0]] for v in groups.values()]
         self.paths = self.manifest["image_npy"].tolist()
         self.sizes = np.array([len(v) for v in self.rows])
         self.augment, self.resize = build_transforms(self.d)
+        # 逐记录视图：同一记录各行的表格特征相同，评测时用首行代表该记录。
+        self.record_x = self.x[self.heads]
+        self.record_observed = self.observed[self.heads]
+        self.record_mask = None
         if evaluation:
             self.fixed_mask = evaluation_mask(self.x, self.observed, cfg["evaluation"])
+            self.record_mask = self.fixed_mask[self.heads]
         self.marginals = train_marginals(self.d["root"], self.x.shape[1])
 
     def __len__(self):

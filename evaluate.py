@@ -8,8 +8,10 @@ import torch
 import yaml
 import pytorch_lightning as pl
 from sklearn.metrics import accuracy_score, f1_score
+from torch.utils.data import DataLoader
 from common import EXPERIMENTS, experiment_config, load_model, new_output_dir
 from data.dvm import DVMDataset, DVMDataModule, load_metadata, read_split
+from data.dvm_bag import DVMBagDataset, collate_bags
 
 
 def metrics(pred, truth, mask, meta):
@@ -77,6 +79,11 @@ def main():
     p.add_argument("--split", help="覆盖评测 split（val/test）")
     p.add_argument("--checkpoint", help="覆盖 experiments.pretrained_checkpoint，用于同协议比两个模型")
     p.add_argument("--output", help="覆盖输出目录（必须是尚不存在的路径）")
+    p.add_argument(
+        "--images",
+        choices=("row", "bag"),
+        help="评测粒度：row=每条记录只用一张图（官方口径）；bag=池化该记录的全部图",
+    )
     a = p.parse_args()
 
     cfg = experiment_config(a.config, a.experiment)
@@ -104,9 +111,24 @@ def main():
     nc = len(meta["categorical"])
 
     # evaluation=True 保证数据集使用固定评测协议，而不是动态生成缺失掩码。
-    ds = DVMDataset(cfg, cfg["evaluation"]["split"], evaluation=True)
-    dm = DVMDataModule(cfg)
-    loader = dm.loader(ds)
+    # 图像粒度按配置推断，也可用 --images 覆盖：同一个 bag checkpoint 至少要出
+    # 「每条记录 1 张图」与「池化全部图」两行，否则说不清增益来自多图还是别的。
+    images = a.images or ("bag" if cfg["data"].get("kind") == "bag" else "row")
+    split = cfg["evaluation"]["split"]
+    if images == "bag":
+        ds = DVMBagDataset(cfg, split, evaluation=True)
+        truth, eval_mask, observed = ds.record_x, ds.record_mask, ds.record_observed
+        loader = DataLoader(
+            ds,
+            batch_size=cfg["data"]["batch_size"],
+            num_workers=cfg["data"]["num_workers"],
+            pin_memory=cfg["data"]["pin_memory"],
+            collate_fn=collate_bags,
+        )
+    else:
+        ds = DVMDataset(cfg, split, evaluation=True)
+        truth, eval_mask, observed = ds.x, ds.fixed_mask, ds.observed
+        loader = DVMDataModule(cfg).loader(ds)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     start = time.perf_counter()
@@ -125,14 +147,24 @@ def main():
         params = 0
     else:
         model = load_model(checkpoint, cfg, meta).to(device).eval()
+        if images == "bag" and not hasattr(model, "predict_bag"):
+            p.error("--images bag 需要 bag 模型（config 里 model.kind=bag）；该 checkpoint 只能按行评测。")
         params = sum(p.numel() for p in model.parameters())
         predictions = []
 
         with torch.no_grad():
             for b in loader:
-                cat, num = model(
-                    b["image"].to(device), b["input"].to(device), b["missing"].to(device)
-                )
+                if images == "bag":
+                    cat, num = model.predict_bag(
+                        b["images"].to(device),
+                        b["bag"].to(device),
+                        b["input"].to(device),
+                        b["missing"].to(device),
+                    )
+                else:
+                    cat, num = model(
+                        b["image"].to(device), b["input"].to(device), b["missing"].to(device)
+                    )
 
                 # 全局分类头将所有类别拼接在同一维度，需要通过 offsets 映射回字段内类别索引。
                 offsets = np.cumsum([0] + meta["cardinalities"][:-1])
@@ -152,13 +184,14 @@ def main():
                 predictions.append(torch.cat([catpred, num.squeeze(-1)], 1).cpu().numpy())
         pred = np.concatenate(predictions)
 
-    result = metrics(pred, ds.x, ds.fixed_mask, meta)
+    result = metrics(pred, truth, eval_mask, meta)
     result.update(
         protocol=meta["protocol"],
         evaluation=cfg["evaluation"],
+        images=images,
         checkpoint=checkpoint,
         baseline=baseline,
-        achieved_mask_rate=float(ds.fixed_mask.sum() / ds.observed.sum()),
+        achieved_mask_rate=float(eval_mask.sum() / observed.sum()),
         seconds=time.perf_counter() - start,
         parameters=params,
         device=str(device),
@@ -170,8 +203,8 @@ def main():
     np.savez_compressed(
         out / "predictions.npz",
         predictions=pred,
-        targets=ds.x,
-        mask=ds.fixed_mask,
+        targets=truth,
+        mask=eval_mask,
         sample_ids=np.array(ds.ids),
     )
     print(json.dumps(result, indent=2))

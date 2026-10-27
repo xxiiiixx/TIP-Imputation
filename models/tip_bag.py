@@ -28,6 +28,15 @@ class TIPBag(TIP):
         count = mask.sum(1).clamp_min(1).to(z.dtype)
         return zbag / count[:, None], fbag / count[:, None, None, None], z, owner
 
+    def predict_bag(self, images, mask, values, missing):
+        """评测前向：一条记录一次，n 张图池化后再重建。
+
+        比 `TIP.forward` 多一个 `mask`：`images [B,n,3,H,W]`，`mask [B,n]` 标记哪几格
+        是真实图像。评测必须走这条路径，否则多图只在训练期存在、评测只剩一张图。"""
+        _, f, _, _ = self.bag(images, mask)
+        t = self.encoder_tabular(values, missing, missing)
+        return self.predictor_tabular(self.encoder_multimodal(t, f))
+
     def pretrain_loss(self, b, validation=False):
         """ITC(bag + 图像辅助)/ITM/MTR；返回 (loss, 各项字典)。
 
