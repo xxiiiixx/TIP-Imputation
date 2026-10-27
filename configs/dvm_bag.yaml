@@ -7,7 +7,8 @@ output: /backup01/caiwang/DVM/runs/tip_bag_v1      # bag 样本实验输出
 data:
   kind: bag                        # 走 DVMBagDataModule；不设则逐行模式
   root: /backup01/caiwang/DVM/dvm_multi_v1       # 由本文件的 prepare 段生成
-  batch_size: 64                   # 按记录数分批：64 条记录 × 平均 3.6 张 ≈ 230 张图/步
+  batch_size: 256                  # 按记录数分批：256 条记录 × 平均 3.6 张 ≈ 930 张图/步
+                                   # 取 256 是为了和官方 1:1 的 batch 256 对齐 ITM 负样本池
   sample: all                      # all | first | random，S3 三档对照的开关
 
 prepare:
