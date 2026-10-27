@@ -35,18 +35,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import read_config  # noqa: E402
 
 IMAGE_TABLE = "Image_table.csv"
+TABLES_DIR = "tables_V2.0"
 BINS = 8
 SPLITS = ("train", "val", "test")
 
 
 def read_image_table(raw_root):
-    """直接读原始 Image_table（不 import prepare：那条链会连带拉进 torch/sklearn）。"""
-    frame = pd.read_csv(Path(raw_root) / IMAGE_TABLE)
-    frame.columns = frame.columns.str.strip()
-    frame["Adv_ID"] = (
-        frame["Image_ID"].astype(str).str.split("$$", regex=False).str[:2].str.join("$$")
+    """直接读原始 Image_table（不 import prepare：那条链会连带拉进 torch/sklearn）。
+
+    目录布局与 `prepare.read_tables` 一致：`<raw_root>/tables_V2.0/Image_table.csv`，
+    同时兼容直接放在 raw_root 下的老布局。
+    """
+    base = Path(raw_root)
+    candidates = (base / TABLES_DIR / IMAGE_TABLE, base / IMAGE_TABLE)
+    for path in candidates:
+        if path.exists():
+            frame = pd.read_csv(path)
+            frame.columns = frame.columns.str.strip()
+            frame["Adv_ID"] = (
+                frame["Image_ID"].astype(str).str.split("$$", regex=False).str[:2].str.join("$$")
+            )
+            return frame
+    raise SystemExit(
+        f"找不到 {IMAGE_TABLE}，试过：" + "、".join(str(p) for p in candidates)
     )
-    return frame
 
 
 def read_manifest(root, split):
