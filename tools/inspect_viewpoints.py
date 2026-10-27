@@ -306,15 +306,17 @@ def main():
         cfg = read_config(a.config)
         out["images_on_disk"] = image_root_stats(cfg)
         d = out["images_on_disk"]
-        print(f"[磁盘] {d['rows_checked']} 行抽样里 {d['share_exists']:.1%} 的 .npy 存在于 "
-              f"{d['image_root']}")
-        if d["share_exists"] < 0.99:
+        print(f"[磁盘] {d['rows_checked']} 行抽样：.npy {d['share_npy']:.1%}、"
+              f".jpg {d['share_jpg']:.1%}、可读 {d['share_readable']:.1%}（{d['image_root']}）")
+        if d["share_readable"] < 0.99:
             for e in d["examples"]:
-                print(f"[磁盘] 例：{e['resolved']} exists={e['exists']}")
+                print(f"[磁盘] 例：{e['image_npy']} npy={e['npy']} jpg={e['jpg']}")
         out["redundancy"] = redundancy_stats(cfg, max_records=a.max_records)
         r = out["redundancy"]
         print(f"[冗余] 抽 {r['records_sampled']} 条记录：bag 内 {r['within_bag_cosine_mean']:.3f} "
               f"vs 跨 bag {r['between_bag_cosine_mean']:.3f}（比值 {r['ratio_within_over_between']:.2f}）")
+        if r["records_skipped_missing_image"]:
+            print(f"[冗余] 跳过 {r['records_skipped_missing_image']} 条（图读不到）")
 
     if a.json:
         Path(a.json).write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
