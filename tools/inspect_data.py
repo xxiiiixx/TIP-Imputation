@@ -1,4 +1,4 @@
-"""训练前检查所有图像 .npy 的格式与跨 split 样本对齐。"""
+"""训练前检查所有图像的格式与跨 split 样本对齐（.npy 或 .jpg，按 data.image_format 解析）。"""
 
 import argparse
 import hashlib
@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 from common import read_config
-from data.dvm import read_split, load_metadata
+from data.dvm import image_source, read_pixels, read_split, load_metadata
 
 
 def inspect_data(c):
@@ -33,8 +33,11 @@ def inspect_data(c):
         seen_paths |= paths
         examples, shapes = [], {}
         for i, row in manifest.iterrows():
-            path = Path(c["data"]["image_root"]) / row.image_npy
-            im = np.load(path, mmap_mode="r", allow_pickle=False)
+            path = image_source(c["data"], row.image_npy)
+            if path.suffix == ".npy":
+                im = np.load(path, mmap_mode="r", allow_pickle=False)
+            else:
+                im = read_pixels(path)
             assert im.dtype == np.uint8 and im.ndim == 3 and im.shape[2] == 3, (
                 f"Unsupported image {path}: {im.shape} {im.dtype}"
             )
