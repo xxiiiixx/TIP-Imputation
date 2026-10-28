@@ -68,6 +68,18 @@ def evaluation_mask(values, observed, cfg):
         mask = np.zeros(values.size, bool)
         mask[rng.choice(ids, round(len(ids) * rate), replace=False)] = True
         mask = mask.reshape(values.shape)
+    elif mechanism == "paper":
+        # TIP 论文 Table 2 的口径：类别字段整列遮掉（第 585 行 "we masked the
+        # categorical data input"），连续字段按 σ 逐单元遮，RMSE 只报连续字段。
+        # 这样算出的数值才和论文的 0.3899 / 0.4651 / 0.5055 同表可比。
+        nc = len(CATEGORICAL)
+        mask = np.zeros(values.shape, bool)
+        mask[:, :nc] = True
+        continuous = observed.copy()
+        continuous[:, :nc] = False
+        ids = np.flatnonzero(continuous)
+        chosen = rng.choice(ids, round(len(ids) * rate), replace=False)
+        mask.reshape(-1)[chosen] = True
     else:
         if not 0 < rate < 1:
             raise ValueError("MAR/MNAR rates must be strictly between 0 and 1.")

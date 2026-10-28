@@ -75,7 +75,11 @@ def main():
     p.add_argument("--config", default="configs/dvm.yaml")
     p.add_argument("--experiment", choices=EXPERIMENTS, required=True)
     p.add_argument("--mask-rate", type=float, help="覆盖 config 里的 evaluation.mask_rate")
-    p.add_argument("--mechanism", choices=("mcar", "mar", "mnar", "column"), help="覆盖缺失机制")
+    p.add_argument(
+        "--mechanism",
+        choices=("mcar", "mar", "mnar", "column", "paper"),
+        help="覆盖缺失机制；paper = 论文 Table 2 口径（类别整列遮、连续按 σ 遮）",
+    )
     p.add_argument("--split", help="覆盖评测 split（val/test）")
     p.add_argument("--checkpoint", help="覆盖 experiments.pretrained_checkpoint，用于同协议比两个模型")
     p.add_argument("--output", help="覆盖输出目录（必须是尚不存在的路径）")
