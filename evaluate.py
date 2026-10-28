@@ -84,6 +84,11 @@ def main():
         choices=("row", "bag"),
         help="评测粒度：row=每条记录只用一张图（官方口径）；bag=池化该记录的全部图",
     )
+    p.add_argument(
+        "--sample",
+        choices=("all", "first", "random"),
+        help="覆盖 data.sample：bag 里装几张图。first 与 1:1 基线同一张首图；random 在评测时固定用首图",
+    )
     a = p.parse_args()
 
     cfg = experiment_config(a.config, a.experiment)
@@ -99,6 +104,10 @@ def main():
         ev["checkpoint"] = a.checkpoint
     if a.output is not None:
         ev["output"] = a.output
+    # data.sample 决定 bag 里装几张图；S3 三档各自的 checkpoint 必须用自己的档来评，
+    # 否则 first 档的模型会在评测时看到全部图，两臂就不可比了。
+    if a.sample is not None:
+        cfg["data"]["sample"] = a.sample
     checkpoint, baseline = ev["checkpoint"], ev["baseline"]
     if baseline not in (None, "mean_mode") or bool(checkpoint) == bool(baseline):
         p.error("在配置中设置 checkpoint 或 baseline=mean_mode，二者只能选一个。")
