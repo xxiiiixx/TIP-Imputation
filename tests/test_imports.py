@@ -70,5 +70,14 @@ class RenameDriftTest(unittest.TestCase):
         self.assertNotIn("import TIP\n", source)
 
 
+class CrossEvalIsAllowed(unittest.TestCase):
+    """一表一图训练 + 整袋评测是 C vs D 那组对照，不能被档位校验拦掉。"""
+
+    def test_evaluate_notes_instead_of_quitting(self):
+        source = (ROOT / "evaluate.py").read_text(encoding="utf-8")
+        self.assertIn("sample_binding(trained_sample, cfg", source)
+        self.assertNotIn("p.error(mismatch)", source)
+
+
 if __name__ == "__main__":
     unittest.main()

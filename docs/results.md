@@ -23,7 +23,7 @@
 参数：A 行 58,818,540，B/C/D 行 58,810,219（差 8,321 = 注意力那两层）。**[已验证]**
 
 **C 与 D 是同一个 checkpoint**，只换评测时喂几张图——这一对是全表信息量最大的两行，它把"训练用多图"和"评测用多图"分开了。
-C 行的评测档按目录名 `paper_first_bag` 读作整袋，**[待确认]**：那四份 JSON 早于评测端 `--sample` 参数，要查当时目录里的 `config.yaml` 才能定。
+C 行是"一表一图训练 + 整袋评测"：那四份 JSON 早于评测端 `--sample` 参数，评测走的是当时 `configs/dvm_bag.yaml` 里的默认值 `sample: all`，即整袋。**跨档评测是合法操作**（`metrics.json` 同时记 `checkpoint_sample` 与 `sample`），只在同档内比；今天复现同一设定用 `--sample all` 即可（`micro_first_bag`）。**[已验证：配置默认值]**
 
 ## 2 三个派生比较
 

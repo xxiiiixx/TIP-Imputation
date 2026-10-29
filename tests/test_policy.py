@@ -34,10 +34,12 @@ class SampleBinding(unittest.TestCase):
     def test_match_is_fine(self):
         self.assertIsNone(sample_binding("all", "all"))
 
-    def test_mismatch_is_an_error(self):
-        msg = sample_binding("all", "first")
-        self.assertIn("sample=first", msg)
-        self.assertIn("sample=all", msg)
+    def test_mismatch_is_only_a_note(self):
+        """跨档评测是合法实验（一表一图训练 + 整袋评测），不能拦。"""
+        msg = sample_binding("first", "all")
+        self.assertIn("训练档 sample=first", msg)
+        self.assertIn("本次评测 sample=all", msg)
+        self.assertNotIn("不可比。请", msg)
 
     def test_unknown_training_mode_is_not_policed(self):
         """旧 checkpoint 没记这一档，不能因此拒评。"""

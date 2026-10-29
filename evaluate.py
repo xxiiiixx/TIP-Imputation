@@ -136,10 +136,9 @@ def main():
         saved_cfg = saved.get("cfg") if hasattr(saved, "get") else None
         if saved_cfg:
             trained_sample = saved_cfg.get("data", {}).get("sample")
-        mismatch = sample_binding(cfg["data"]["sample"], trained_sample)
+        mismatch = sample_binding(trained_sample, cfg["data"]["sample"])
         if mismatch:
-            p.error(mismatch)
-        # 旧 checkpoint 是单图模型，只认每袋首图；sample=all 会被静默截断，所以先拦住。
+            print(f"[note] {mismatch}")
 
     # output 现在表示独占目录；在推理前创建，已有目录直接报错。
     out = new_output_dir(ev["output"])

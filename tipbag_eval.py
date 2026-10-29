@@ -23,15 +23,20 @@ def sample_mode(name):
 
 
 def sample_binding(trained, evaluating):
-    """评测档与 checkpoint 训练档不一致时返回错误信息，否则 None。
+    """评测档与 checkpoint 训练档不一致时返回提示语，否则 None。
 
-    `trained` 为 None 表示 checkpoint 没记录这一档（059d3ea 之前的产物），不据此拒评。
+    `trained` 为 None 表示 checkpoint 没记录这一档（059d3ea 之前的产物），不作提示。
+
+    跨档评测是**合法操作**——"一表一图训练、整袋评测"（C vs D）就是
+    "评测期补图买不买得到"的那组对照。所以这里只提示，不拦，
+    免得把实验设计当成误用。同档内比较才成立，这一点写进 metrics.json
+    的 `checkpoint_sample` 与 `sample` 两栏，由读表的人自己把关。
     """
     if trained is None or trained == evaluating:
         return None
     return (
-        f"评测档 sample={evaluating} 与 checkpoint 训练档 sample={trained} 不一致："
-        "两臂不可比。请用训练时的档评测，或重新训练。"
+        f"checkpoint 训练档 sample={trained}，本次评测 sample={evaluating}："
+        "跨档可以跑，但这份结果只能和同档评测的臂比。"
     )
 
 
