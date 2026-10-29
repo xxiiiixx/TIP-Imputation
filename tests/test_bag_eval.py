@@ -1,6 +1,7 @@
-"""评测分派：一袋图交给谁、旧单图模型怎么评。
+"""评测分派：一袋图怎么交给模型。
 
-这两个函数是 evaluate.py 与模型之间唯一的胶水，所以单独测：
+评测只剩一套框架（`TIPBag`），所以这里只有一条路径：整袋进 `predict_bag`。
+单图情形是它的特例（bag 里有 1 张），由数据集与模型自己处理，不再有单图分支。
 不需要 torch，用 numpy 数组与假模型就能验真实行为。
 """
 
@@ -8,11 +9,11 @@ import unittest
 
 import numpy as np
 
-from bag_eval import predict_batch, require_sample
+from bag_eval import predict_batch
 
 
 class _BagModel:
-    """新模型：认一袋图。"""
+    """唯一模型：认一袋图。"""
 
     def __init__(self):
         self.calls = []
@@ -22,17 +23,7 @@ class _BagModel:
         return "cat-bag", "num-bag"
 
     def __call__(self, image, values, missing):
-        self.calls.append(("call", image, values, missing))
-        return "cat-row", "num-row"
-
-
-class _LegacyModel:
-    """旧 checkpoint（TIP）：只认单张图。"""
-
-    def __init__(self):
-        self.calls = []
-
-    def __call__(self, image, values, missing):
+        # 万一有人把单图分支写回来，这条会被记到，测试就失败。
         self.calls.append(("call", image, values, missing))
         return "cat-row", "num-row"
 
@@ -49,7 +40,7 @@ def _batch(n_records=3, n_images=4):
 
 
 class PredictBatch(unittest.TestCase):
-    def test_bag_model_sees_the_whole_bag(self):
+    def test_the_whole_bag_goes_in(self):
         model, batch = _BagModel(), _batch()
         pred = predict_batch(model, batch)
 
@@ -62,39 +53,23 @@ class PredictBatch(unittest.TestCase):
         self.assertIs(values, batch["input"])
         self.assertIs(missing, batch["missing"])
 
-    def test_legacy_model_sees_only_the_first_image(self):
-        model, batch = _LegacyModel(), _batch()
-        pred = predict_batch(model, batch)
-
-        self.assertEqual(pred, ("cat-row", "num-row"))
-        self.assertEqual(len(model.calls), 1)
-        kind, image, values, missing = model.calls[0]
-        self.assertEqual(kind, "call")
-        np.testing.assert_array_equal(image, batch["images"][:, 0])
-        self.assertEqual(image.shape, (3, 2))
-
-    def test_legacy_model_works_when_bag_key_is_absent(self):
-        model = _LegacyModel()
-        batch = _batch()
-        batch.pop("bag")
-
+    def test_single_image_bag_is_the_same_call(self):
+        """一袋一张图时走同一条路径：形状 (B,1,·) 原样传下去。"""
+        model, batch = _BagModel(), _batch(n_images=1)
         predict_batch(model, batch)
 
-        self.assertEqual(model.calls[0][1].shape, (3, 2))
+        kind, images = model.calls[0][:2]
+        self.assertEqual(kind, "predict_bag")
+        self.assertEqual(images.shape, (3, 1, 2))
 
+    def test_there_is_no_single_image_branch_left(self):
+        from pathlib import Path
 
-class RequireSample(unittest.TestCase):
-    def test_bag_model_accepts_any_sample(self):
-        for sample in ("all", "first", "random"):
-            require_sample(sample, _BagModel())
-
-    def test_legacy_model_requires_first(self):
-        require_sample("first", _LegacyModel())
-
-    def test_legacy_model_rejects_all(self):
-        with self.assertRaises(ValueError) as ctx:
-            require_sample("all", _LegacyModel())
-        self.assertIn("sample=first", str(ctx.exception))
+        src = (Path(__file__).resolve().parents[1] / "bag_eval.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn('hasattr(model, "predict_bag")', src)
+        self.assertNotIn("images`[:, 0]", src.replace('"', "`"))
 
 
 if __name__ == "__main__":

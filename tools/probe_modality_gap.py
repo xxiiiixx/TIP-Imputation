@@ -60,13 +60,15 @@ def load_deps():
             f"缺少依赖 {exc.name}。请先激活训练环境（torch / scikit-learn / pyyaml）。"
         ) from exc
     from common import load_model, make_model
-    from data.dvm import DVMDataset, load_metadata
+    from data.dvm import load_metadata
+    from data.dvm_bag import DVMBagDataset, collate_bags
 
     return {
         "torch": torch,
         "yaml": yaml,
         "DataLoader": DataLoader,
-        "DVMDataset": DVMDataset,
+        "DVMBagDataset": DVMBagDataset,
+        "collate_bags": collate_bags,
         "load_metadata": load_metadata,
         "load_model": load_model,
         "make_model": make_model,
@@ -81,12 +83,19 @@ def load_deps():
 
 def encode(model, dataset, deps, device, limit, batch_size, workers, torch, with_table):
     """编码一侧数据集：图像特征（必取），表格特征（可选）。"""
-    loader = deps["DataLoader"](dataset, batch_size=batch_size, shuffle=False, num_workers=workers)
+    loader = deps["DataLoader"](
+        dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=workers,
+        collate_fn=deps["collate_bags"],
+    )
     img, tab, target, natural = [], [], [], []
     seen = 0
     with torch.no_grad():
         for batch in loader:
-            image = batch["image"].to(device)
+            # 一条记录一个样本；探针只用首图，与官方一图一表口径一致。
+            image = batch["images"][:, 0].to(device)
             zi, f = model.image(image)
             img.append(torch.cat([zi, f.mean((2, 3))], dim=1).float().cpu().numpy())
             if with_table:
@@ -180,7 +189,7 @@ def main():
         ("train", args.train_split, args.train_limit),
         ("test", args.test_split, args.test_limit),
     ):
-        ds = deps["DVMDataset"](cfg, split, evaluation=True)
+        ds = deps["DVMBagDataset"](cfg, split, evaluation=True)
         sides[tag] = encode(
             model, ds, deps, device, limit, args.batch_size, args.workers, torch, args.with_table
         )
@@ -193,7 +202,7 @@ def main():
             ("train", args.train_split, args.train_limit),
             ("test", args.test_split, args.test_limit),
         ):
-            ds = deps["DVMDataset"](cfg, split, evaluation=True)
+            ds = deps["DVMBagDataset"](cfg, split, evaluation=True)
             enc = encode(
                 baseline, ds, deps, device, limit, args.batch_size, args.workers, torch, False
             )

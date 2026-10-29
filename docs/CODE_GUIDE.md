@@ -6,7 +6,7 @@
 |---|---|---|
 | 1 | `configs/base.yaml` + `configs/dvm.yaml` / `configs/dvm_bag.yaml` | 共用超参在 base；两个子配置只写差异（路径、批大小、bag 开关），读取时深合并 |
 | 2 | `prepare.py`、`preprocess_dvm.ipynb` | CSV 关联、完整样本清洗、划分、训练集编码及图像索引 |
-| 3 | `data/dvm.py`：`DVMDataset.__getitem__`；`data/dvm_bag.py` | 逐图读取、训练视图、三种 Mask 和输入/目标分离；bag 版按记录装袋，复用 `build_transforms` / `tabular_inputs` / `load_image` |
+| 3 | `data/dvm.py`（共享管线）+ `data/dvm_bag.py`（唯一数据集） | 取图/增强/三种 Mask/输入与目标分离都写在 `dvm.py` 的模块级函数里；`DVMBagDataset` 按记录装袋后复用它们。没有逐行数据集 |
 | 4 | `models/blocks.py` | 特征 token、表格 Transformer、跨模态 Transformer、重建头 |
 | 5 | `models/tip.py`：`forward`、`pretrain_loss`；`models/tip_bag.py` | TIP 推理前向以及 ITC/ITM/MTR 预训练；bag 版只改图像池化与 ITC 的样本粒度 |
 | 6 | `models/losses.py` | 每单元损失、按类别/数值分别归约、对比损失及 ITM 负采样 |
@@ -15,7 +15,7 @@
 
 `tools/inspect_data.py` 是 Notebook 复用的数据准备函数，`tools/inspect_viewpoints.py` 是 S1 诊断脚本。模型与评测不依赖 Hydra、WandB 或注册表。
 
-`tests/` 是不需要 torch 的回归测试（`python -m unittest discover -s tests -v`）：守住"评测只剩 bag 一种粒度"和"单图模型只能配 `sample=first`"这两条，防止 `--images` 或多图评测路径悄悄回来。
+`tests/` 是不需要 torch 的回归测试（`python -m unittest discover -s tests -v`）：守住"评测只剩 bag 一种粒度"与"模型只有 `TIPBag` 一套框架"这两条，防止 `--images`、逐行数据集或单图分支悄悄回来。
 
 ## 2. 数据与 TIP
 

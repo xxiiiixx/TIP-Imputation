@@ -25,6 +25,7 @@ from .dvm import (
     tabular_inputs,
     train_marginals,
 )
+from bag_eval import sample_mode
 
 
 class DVMBagDataset(Dataset):
@@ -38,11 +39,23 @@ class DVMBagDataset(Dataset):
         self.cfg, self.d = cfg, cfg["data"]
         self.x, self.observed, self.manifest = read_split(self.d["root"], split)
         self.training, self.evaluation = training, evaluation
+        # 档位在构造时定死并校验：拼错的名字不能静默变成 all。
+        self.mode = sample_mode(self.d.get("sample"))
+        if evaluation and cfg["evaluation"]["image"] == "shuffle":
+            # 逐行数据集曾用轮换其他记录的图实现 shuffle；bag 没有这条通路，
+            # 静默忽略会让"shuffle 消融"其实是 normal，所以直接报错。
+            raise NotImplementedError("evaluation.image=shuffle 尚未在 bag 数据集实现")
         adv = (
             self.manifest["adv_id"].tolist()
             if "adv_id" in self.manifest.columns
             else self.manifest["sample_id"].tolist()
         )
+        if "adv_id" not in self.manifest.columns and self.manifest["sample_id"].str.contains(
+            "$$", regex=False
+        ).any():
+            # sample_id 形如 Adv_ID$$Image_name：缺 adv_id 列就会退化成"一行一个样本"，
+            # 那正是这轮重构要消灭的 3.63× 重复，不能在无告警的情况下复活。
+            raise ValueError("多图产物缺 adv_id 列；请用当前 prepare.py 重新生成")
         groups = OrderedDict()
         for row, key in enumerate(adv):
             groups.setdefault(key, []).append(row)
@@ -75,7 +88,7 @@ class DVMBagDataset(Dataset):
         """
         rows = self.rows[i]
         head = rows[0]
-        mode = self.d.get("sample", "all")
+        mode = self.mode
         if mode == "first" or (mode == "random" and not self.training):
             rows = rows[:1]
         elif mode == "random":

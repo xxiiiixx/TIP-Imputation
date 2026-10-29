@@ -9,7 +9,7 @@ import yaml
 import pytorch_lightning as pl
 from sklearn.metrics import accuracy_score, f1_score
 from torch.utils.data import DataLoader
-from bag_eval import predict_batch, require_sample
+from bag_eval import predict_batch, sample_binding, sample_mode
 from common import EXPERIMENTS, experiment_config, load_model, new_output_dir
 from data.dvm import load_metadata, read_split
 from data.dvm_bag import DVMBagDataset, collate_bags
@@ -108,19 +108,37 @@ def main():
     # 否则 first 档的模型会在评测时看到全部图，两臂就不可比了。
     if a.sample is not None:
         cfg["data"]["sample"] = a.sample
+    cfg["data"]["sample"] = sample_mode(cfg["data"]["sample"])
     checkpoint, baseline = ev["checkpoint"], ev["baseline"]
     if baseline not in (None, "mean_mode") or bool(checkpoint) == bool(baseline):
         p.error("在配置中设置 checkpoint 或 baseline=mean_mode，二者只能选一个。")
-    # output 现在表示独占目录；在推理前创建，已有目录直接报错。
-    out = new_output_dir(ev["output"])
-    (out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     pl.seed_everything(cfg["evaluation"]["seed"], workers=True)
 
     meta = load_metadata(cfg["data"]["root"])
     nc = len(meta["categorical"])
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    # 先建模型、校验档位，再占输出目录：校验失败不该留下一个不能复用的目录。
+    model, trained_sample = None, None
+    if not baseline:
+        model = load_model(checkpoint, cfg, meta).to(device).eval()
+        saved = getattr(model, "hparams", None)
+        saved_cfg = saved.get("cfg") if hasattr(saved, "get") else None
+        if saved_cfg:
+            trained_sample = saved_cfg.get("data", {}).get("sample")
+        mismatch = sample_binding(cfg["data"]["sample"], trained_sample)
+        if mismatch:
+            p.error(mismatch)
+        # 旧 checkpoint 是单图模型，只认每袋首图；sample=all 会被静默截断，所以先拦住。
+
+    # output 现在表示独占目录；在推理前创建，已有目录直接报错。
+    out = new_output_dir(ev["output"])
+    (out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
 
     # 评测只有一种粒度：一条记录一个样本（bag）。旧 checkpoint 是 TIP（只认单图），
-    # 这类模型由 predict_batch 取每袋首图，与官方一图一表口径逐位相同；新 checkpoint 走整袋。
+    # 这类模型由 predict_batch 取每袋首图——在同一产物内与提交前的 row 路径逐位相同；
+    # 换产物（1:1 ↔ 多图）时 mask 的抽样池变了，只保证记录集一致，不保证逐位相同。
     split = cfg["evaluation"]["split"]
     ds = DVMBagDataset(cfg, split, evaluation=True)
     truth, eval_mask, observed = ds.record_x, ds.record_mask, ds.record_observed
@@ -132,12 +150,15 @@ def main():
         collate_fn=collate_bags,
     )
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     start = time.perf_counter()
 
     if baseline:
-        # 基线统计严格来自 train split，避免将评测集分布泄漏到基线预测中。
-        train, obs, _ = read_split(cfg["data"]["root"], "train")
+        # 基线统计严格来自 train split，避免将评测集分布泄漏到基线预测中；
+        # 多图产物上同一记录有多行，先按 adv_id 去重，否则图多的记录权重更高。
+        train, obs, manifest = read_split(cfg["data"]["root"], "train")
+        if "adv_id" in manifest.columns:
+            keep = ~manifest["adv_id"].duplicated().to_numpy()
+            train, obs = train[keep], obs[keep]
         row = [
             np.bincount(train[obs[:, j], j].astype(int), minlength=k).argmax()
             for j, k in enumerate(meta["cardinalities"])
@@ -148,9 +169,6 @@ def main():
         pred = np.tile(row, (len(ds), 1))
         params = 0
     else:
-        model = load_model(checkpoint, cfg, meta).to(device).eval()
-        # 旧 checkpoint 是单图模型，只认每袋首图；sample=all 会被静默截断，所以先拦住。
-        require_sample(cfg["data"]["sample"], model)
         params = sum(p.numel() for p in model.parameters())
         predictions = []
 
@@ -183,8 +201,11 @@ def main():
     result.update(
         protocol=meta["protocol"],
         evaluation=cfg["evaluation"],
-        images="bag",
         sample=cfg["data"]["sample"],
+        # checkpoint 训练时的档位（旧产物无此键 → None）；事后据此判断两臂是否配对。
+        checkpoint_sample=trained_sample,
+        records=len(ds),
+        rows=len(ds.x),
         checkpoint=checkpoint,
         baseline=baseline,
         achieved_mask_rate=float(eval_mask.sum() / observed.sum()),
@@ -202,6 +223,7 @@ def main():
         targets=truth,
         mask=eval_mask,
         sample_ids=np.array(ds.ids),
+        record_ids=np.array(ds.records),
     )
     print(json.dumps(result, indent=2))
 

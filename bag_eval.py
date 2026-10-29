@@ -2,32 +2,45 @@
 
 评测只有一种粒度——一条记录一个样本（bag）。装几张图由 `data.sample` 决定：
 新模型（带 `predict_bag`）吃整袋；旧 checkpoint 是 TIP，只认单张图，取每袋首图，
-这正是官方一图一表的口径，与 `TIP.image` 逐位相同。
+这正是官方一图一表的口径。注意"逐位相同"只在同一个预处理产物内成立：
+mask 是在该产物的行池里抽的，1:1 产物与多图产物的行池不同，遮的格子也不同。
 """
+
+SAMPLE_MODES = ("all", "first", "random")
+
+
+def sample_mode(name):
+    """把 `data.sample` 规范成三档之一；缺省 first，拼错当场报错。
+
+    之前写成 `d.get("sample", "all")`，拼错（例如 `First`）会静默变成 all，
+    于是 `--sample first` 的对照被悄悄换成了另一档。
+    """
+    if name is None:
+        return "first"
+    if name not in SAMPLE_MODES:
+        raise ValueError(f"未知的 data.sample={name!r}，只能是 {SAMPLE_MODES}")
+    return name
+
+
+def sample_binding(trained, evaluating):
+    """评测档与 checkpoint 训练档不一致时返回错误信息，否则 None。
+
+    `trained` 为 None 表示 checkpoint 没记录这一档（059d3ea 之前的产物），不据此拒评。
+    """
+    if trained is None or trained == evaluating:
+        return None
+    return (
+        f"评测档 sample={evaluating} 与 checkpoint 训练档 sample={trained} 不一致："
+        "两臂不可比。请用训练时的档评测，或重新训练。"
+    )
 
 
 def predict_batch(model, batch):
     """bag 批次 → (类别 logits, 数值预测)。
 
-    带 `predict_bag` 的模型看整袋；否则只把每袋首图喂给单图模型。
+    评测只有一种模型（TIPBag），所以只有一条路径：整袋进 predict_bag。
+    单图情形是它的特例（bag 里有 1 张），不再需要单图分支。
     """
-    if hasattr(model, "predict_bag"):
-        return model.predict_bag(
-            batch["images"], batch["bag"], batch["input"], batch["missing"]
-        )
-    return model(batch["images"][:, 0], batch["input"], batch["missing"])
-
-
-def require_sample(sample, model):
-    """单图模型只能配 `sample=first`。
-
-    `sample=all` 时一袋有多张图，单图模型只能看到首图，其余会被静默丢弃——
-    那不是官方口径，也不可比，所以在推理前直接报错。
-    """
-    if hasattr(model, "predict_bag"):
-        return
-    if sample != "first":
-        raise ValueError(
-            f"单图 checkpoint 只能用 sample=first 评测（当前 sample={sample}）："
-            "它只会看到每袋首图，其余图会被丢弃。"
-        )
+    return model.predict_bag(
+        batch["images"], batch["bag"], batch["input"], batch["missing"]
+    )

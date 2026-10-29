@@ -9,7 +9,7 @@ import pytorch_lightning as pl
 from pytorch_lightning.callbacks import EarlyStopping, ModelCheckpoint, LearningRateMonitor
 from pytorch_lightning.loggers import CSVLogger
 from common import read_config, make_model, new_output_dir
-from data.dvm import DVMDataModule
+from data.dvm_bag import DVMBagDataModule
 
 
 class SamplerEpoch(pl.Callback):
@@ -75,11 +75,8 @@ def main():
     # 固定随机性，确保数据划分、初始化和训练过程可复现。
     pl.seed_everything(cfg["seed"], workers=True)
 
-    if cfg["data"].get("kind") == "bag":
-        from data.dvm_bag import DVMBagDataModule as DataModule
-    else:
-        DataModule = DVMDataModule
-    dm = DataModule(cfg)
+    # 训练与评测都只有一个数据集：一条记录一个样本，装几张图由 data.sample 决定。
+    dm = DVMBagDataModule(cfg)
     model = make_model(cfg, dm.metadata)
 
     # 热启动只复制模型权重，适用于基于已有模型初始化新任务。
