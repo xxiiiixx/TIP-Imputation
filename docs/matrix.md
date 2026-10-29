@@ -1,6 +1,6 @@
 # 文献矩阵
 
-27 篇文献，按「它主要解决什么」分三组：条件化聚合（5）、部分相关与多正样本（9）、多视图聚合（13）。
+27 篇文献，按「它主要解决什么」分三组：条件化聚合（6）、部分相关与多正样本（8）、多视图聚合（13）。
 这张表只为两件事服务：**我们的空格在哪**、**每个可借鉴点落到哪一行代码**。
 
 三条硬规则：
@@ -12,12 +12,14 @@
 ## 0 核对状态
 
 - 编号：25 个 arXiv 号经 `export.arxiv.org/api/query?id_list=...` 批量取回，标题逐条一致；MCAT、DSMIL 只有 DOI，取自出版方页面。
-- 阅读深度：13 篇读过全文（`_notes/A_conditional.md`、`B_partial.md`、`C_multiview.md`），14 篇只有条目摘要。表中「—」集中在后一类。
-- 本轮的二次核对：EchoTab、TGV、Factorized Transport、CLEVER、ViTa、MaMA 六篇按"一条记录是否多图 / 监督信号 / 条件是否进聚合 / 是否处理部分相关"四个问题重核原文，结果见 §5「二次核对」一栏；与旧笔记冲突处以原文为准，冲突记录写在 §5 末尾。
+- 阅读深度：14 篇读过全文（`_notes/A_conditional.md`、`B_partial.md`、`C_multiview.md`，加本轮补读的 CLEVER），13 篇只有条目摘要。表中「—」集中在后一类。
+- 本轮的二次核对（2026-11）：EchoTab、TGV、Factorized Transport、CLEVER、ViTa、MaMA 六篇按"一条记录是否多图 / 监督信号 / 条件是否进聚合 / 是否处理部分相关"四个问题回原文 HTML 全文重核，每问配摘句与小节号，记录在项目外的 `_notes/verify_matrix.md`。修正了旧笔记四处（见本节末），结果写进 §5「二次核对」一栏。
+- 六篇里有两处与旧笔记相反、直接改表：**Factorized Transport 的监督是对比（推广 CLIP 的 factorized transport 计划），不是商品交互**；**TGV 的输入是一个 volume（11 切片 × 10 帧），不是单图**。另两处是措辞精化：MaMA 对"同 study 两图不共享全部细节"只承认、不加权；CLEVER 的关系 query 确实是条件进聚合的第二个实例。
+- 一条影响论证的口径："条件进聚合"实际有六篇，不是五篇——EchoTab（测量项）、CLEVER（关系）、MCAT（基因组）、HyperAdAgFormer（表格）、FiLM（问题）、DFPL（原型）。它们的共同点是监督式（分类/生存/重建）或分析用，**仍然没有一篇把它放进对比预训练**。
 
 ## 1 主表
 
-行序即分组：1–5 条件化聚合，6–14 部分相关与多正样本，15–27 多视图聚合。一篇一行，按主要贡献归类；跨两档的（MCAT、EchoTab、TransMIL）在 §2.2 点出第二重身份。
+行序即分组：1–5 条件化聚合，6–14 部分相关与多正样本，15–27 多视图聚合。一篇一行，按主要贡献归组；CLEVER 排在第 6 行（它同时是"部分相关"里唯一真做了实例加权的一篇），跨两档的（MCAT、EchoTab、CLEVER、TransMIL）在 §2.2 点出第二重身份。
 
 | 论文 | 一条样本是什么 | 图像侧怎么聚合 | 监督 / 损失 | 部分相关 | 可借鉴点 → 落点 |
 |---|---|---|---|---|---|
@@ -31,7 +33,7 @@
 | DisNCL | 一个文本 = 多张候选图 | 不聚合：双向 argmax 过滤 | 二值 mismatched 噪声标签 + 自举软标签（§III） | 处理：硬过滤 + 软 margin 挑干净对 | bag:1 下双向 argmax 结构上每行最多留一张图 → 这条不能照搬 |
 | SREM | 一个文本 = 多张候选图 | 不聚合：能量 + 熵门控 | 实体匹配 + 单向 argmax（Eq.2） | 处理：按能量与熵加权，不删样本 | 比 DisNCL 温和，但 283 类近似重复仍会让 argmax 指向别人的表格（推导，未实测） |
 | DSMIL | 一张 WSI = 数千 patch | 注意力 + max 分支锚定关键实例（§3.2） | bag 级切片标签 | 处理：靠 max 分支挑最相关实例，仍无相关性标签 | 同一篇给出相反结论（小病灶 Max 胜、大病灶 Mean 胜）→ M1 不能盲抄 |
-| CLEVER | 一袋图 = 一条记录的图集 + 知识图谱三元组 | 对比注意力选实例 | 实体对距离，无实例标签 | 处理：距离监督改写实例权重 | 结构最像我们；它的"记录侧"是三元组不是表格 = 我们的位置 |
+| CLEVER | 一个实体对 = 一袋图（bag size 可调）+ 知识图谱关系 | 对比注意力：关系 query 对实例加权求和（α_j = Softmax_j(v_jᵀr_i)） | 远监督 MIL 关系分类；注意力用 InfoNCE 形式写 | 处理：informative 图得更大权重；承认大 bag 有噪声、留作 future work | 结构最像我们；它的"记录侧"是关系不是表格 = 我们的位置 |
 | SupCon | 一个锚 = 同类多张图 | 不聚合（单图） | 类别标签，多正样本平均对比 | 不处理：同类全当正样本 | `multi_positive()` 的现成形态，等价 JointLH |
 | FNC | 分析型（不适用） | — | 无新监督 | 部分处理：解释同款车不同视角为何被当负样本 | 论证"bag 级对比"必要性的引文 |
 | IFND | 分析型 | — | 无新监督 | — | 语义类越多、假负样本伤害越大 → 283 类的代价 |
@@ -39,10 +41,10 @@
 | ABMIL | 一张 WSI = 数千 patch | 学实例权重后加权求和 | bag 级标签 | 不处理：权重无相关性监督 | M1 无条件注意力基线 |
 | TransMIL | 一张 WSI = 数千 patch | 实例间 Transformer 交互后聚合 | bag 级标签 | 不处理 | M1 的强版本；成本随实例数平方 |
 | ViTa | 一个受试者 = 9 个切面 + 一张表 | 平均池化（§3.2 一句 mean，全文无池化消融） | UKB 表型 + 表格对齐（Stage II） | 不处理：默认切面全有用 | 图-表预训练里唯一的聚合支代表；但它没测过 mean/attention，不能当"平均够用"的证据 |
-| MaMA | 一次检查 = 4 图（左右 × CC/MLO） | 不聚合：推理单图，多图只作训练期额外正样本（§3.2） | 同一 caption 作共享锚 + 同 study 另一图作正样本 | 部分处理：靠多正样本容纳"同 study 不共享全部细节" | p=0.5 混合最优（表10）；对齐期表格掩码 m=0.8 涨 3.85 bACC（表8） |
-| Factorized Transport | 一个 listing = 主图 + n≈6 辅图 + 文本视图 | 固定加权 I*=Σw_iI^(i)，α 与均分（§2 Lemma 2.2） | 商品交互；非对比 | 部分处理：权重建在"主图主导"假设上，不来自内容 | 同架构单图 vs 多图 +3.19 R@500（§3.2）；α 无取值、无敏感性分析 |
+| MaMA | 一个 study = 4 图（左右 × CC/MLO），study 定义为 "one or more image-text pairs" | 不聚合：推理单图，多图只作训练期额外正样本（§3.2） | 图-图 InfoNCE + 对称 CLIP + SLA 局部对齐 | 说不清：承认同 study 两图不共享全部细节，但不加权、不去噪 | p=0.5 混合最优（表10）；对齐期表格掩码 m=0.8 涨 3.85 bACC（表8） |
+| Factorized Transport | 一个 listing = m≈10 图 + n≈6 文本视图，变长 | 固定 factorized transport 计划的常数权重（α 与 1−α），辅图随机抽 | **对比**：推广 CLIP，损失仍是 InfoNCE 式 | 不处理：权重来自视图类型先验，不来自内容 | 同架构单图 vs 多图 +3.19 R@500（§3.2）；α 无取值、无敏感性分析 |
 | DVCCA | 一个样本 = 2 视图（固定） | 不聚合：视图级共享 z，测试只用单视图（§3） | 无监督，双视图重建 + 共享/私有分解 | 不处理：给定 z 后视图独立 | M4 的骨架；dropout 防共享分量塌成常数（§4.1） |
-| TGV | 一个病人 = 一次检查（单图） | 不聚合 | 表格相似度构造跨病人正对，SimCLR 式；无联合嵌入空间 | 不处理：正对由表格相似度选 | 最接近的"用表格改配对"；界限是它不碰聚合 |
+| TGV | 一个病人 = 一个 volume（11 切片 × 10 帧） | 不聚合（volume 整体作一路输入） | 对比：表格相似度构造跨病人正负对，SimCLR/NT-Xent；无联合嵌入空间 | 不处理：只按阈值 h 过滤跨病人假负样本 | 最接近的"用表格改配对"；界限是它不碰聚合 |
 | TIP | 一行 = 一张图（官方 `drop_duplicates` 丢掉其余） | 单图，不聚合 | 行级 ITC + ITM + 表格重建 | 不处理：bag 结构被丢掉 | 我们的基线；`labels = arange` 是一表一图的硬编码 |
 | BiListing | 一个 listing = 多图 + 结构化字段 | 融合成单一表示 | — | 不处理 | "一记录一向量"在电商检索是常规做法 |
 | MMCL | 一条记录 = 一张图 | 单图 | 图-表配对 | 不处理 | 一表一图的另一条证据，医学侧同样单图 |
@@ -76,7 +78,7 @@
 | 平均 | ViTa、Deep Sets（mean 是特例）、Factorized（常数加权）、TIPBag 现在 | 我们当前的实现（`models/tipbag.py:90` 的 `bag()`） |
 | 注意力 | ABMIL、DSMIL、CLEVER、MCAT、TransMIL | 无条件是 M1，带条件是 M2 |
 | Transformer | TransMIL、EchoTab | EchoTab 的 query 来自表格，属条件化 |
-| 条件化 | MCAT、EchoTab、HyperAdAgFormer、FiLM、DFPL | 五篇全部有监督或重建，见 §2.3 |
+| 条件化 | MCAT、EchoTab、CLEVER、HyperAdAgFormer、FiLM、DFPL | 六篇全部有监督、重建或分析用，见 §2.3 |
 | 不聚合 | MIL-NCE、MaMA、DisNCL、SREM、2602.12727 | 推理仍要选一张 |
 | 单图 | TIP、TGV、MMCL、DVCCA | DVCCA 是双视图，不是 bag |
 
@@ -84,11 +86,12 @@
 
 ### 2.3 空格：谁在对比预训练下让条件进聚合路径
 
-**没有。**
+**没有。**条件进聚合有六篇，但六篇的监督都是分类、生存、重建或缺失模态推断，**没有一篇用在对比预训练里**。
 
 | 论文 | 条件是什么 | 进到哪一步 | 监督 | 对比预训练 |
 |---|---|---|---|---|
 | MCAT | 6 个基因功能类嵌入 | 实例权重（co-attention query） | 病人级生存 | 否 |
+| CLEVER | 知识图谱关系向量 | 实例权重（注意力 softmax 的 query） | 远监督 MIL 关系分类 | 否（InfoNCE 只作注意力分数的损失形式） |
 | EchoTab | 测量项 | 跨视图注意力（每项一个 query） | 表格重建 | 否 |
 | HyperAdAgFormer | 表格行 | 聚合 token 的加性调制 | bag 级二分类 | 否 |
 | FiLM | 问题文本 | 特征图逐通道仿射 | 答案分类 | 否 |
@@ -97,15 +100,16 @@
 三类擦边，写作时必须自己提：
 
 - **EchoTab 最近**：条件来自表格、形式是注意力 query、还给了可核对的注意力验证（20 对里 16 一致）。但目标只有重建，不含负样本，也不要求跨记录可分。
-- **ViTa 有图-表对比但不聚合条件**：Stage II 在 mean pooling 之后做行级对齐，聚合处没有表格。这正是 S6 要改的那一处。
+- **ViTa 有图-表对比但不聚合条件**：Stage I 是 MAE、Stage II 在 average pooling 之后做 CLIP 对齐，聚合处没有表格（9 个平面 × 50 帧等权）。这正是 S6 要改的那一处。
 - **TGV、MaMA 有对比预训练但条件不进聚合**：TGV 改的是"谁和谁配对"，MaMA 加的是训练期正样本。
 
-适用边界：只对已读的 13 篇全文 + 14 条摘要成立。两种可能的反驳已经备好答案——
+适用边界：只对已读的 14 篇全文 + 13 条摘要成立。三种可能的反驳已经备好答案——
 
 - "EchoTab 的 query 就来自表格，不算吗？" 不算：query 是测量项身份、目标是重建同一批测量值，没有负样本也没有跨记录判别项。要把它算进来得同时改目标函数，那就是另一篇论文。
 - "ViTa 的图-表对比不算吗？" 不算：它的表格是对齐目标，不是聚合参数。
+- "CLEVER 的注意力 query 就是条件，不算吗？" 算条件进聚合，但不算我们的格子：它的 query 是关系标签（分类的类中心），没有"字段"概念、没有逐字段重建、也没有跨记录对比预训练。
 
-三张表叠起来，我们要占的格子是 **一条记录一个 bag × 条件化 × 对比预训练**。占「bag × 条件化」的三篇都是监督或重建；占「bag × 对比」的两篇条件都不进聚合；占「条件化 × 对比」的零篇。
+三张表叠起来，我们要占的格子是 **一条记录一个 bag × 条件化 × 对比预训练**。占「bag × 条件化」的六篇全是监督或重建；占「bag × 对比」的两篇条件都不进聚合；占「条件化 × 对比」的零篇。
 
 ## 3 可借鉴点与数字
 
@@ -173,7 +177,7 @@
 | 论文 | 编号 | 阅读深度 | 二次核对（2026-11） |
 |---|---|---|---|
 | MCAT | DOI [10.1109/iccv48922.2021.00398](https://doi.org/10.1109/iccv48922.2021.00398)（ICCV'21，无 arXiv） | 全文 | — |
-| EchoTab | [2610.13599](https://arxiv.org/abs/2610.13599) | 全文 | 见 §0 与 `_notes/verify_matrix.md` |
+| EchoTab | [2610.13599](https://arxiv.org/abs/2610.13599) | 全文 | 四问全"是"（变长视图子集、重建、query 进注意力、按测量选视图） |
 | HyperAdAgFormer | [2601.21479](https://arxiv.org/abs/2601.21479) | 全文 | — |
 | FiLM | [1709.07871](https://arxiv.org/abs/1709.07871) | 全文 | — |
 | DFPL | [2606.05455](https://arxiv.org/abs/2606.05455) | 条目 | — |
@@ -182,18 +186,18 @@
 | DisNCL | [2408.05503](https://arxiv.org/abs/2408.05503) | 全文 | — |
 | SREM | [2312.16478](https://arxiv.org/abs/2312.16478) | 全文 | — |
 | DSMIL | DOI [10.1109/cvpr46437.2021.01409](https://doi.org/10.1109/cvpr46437.2021.01409) | 全文 | — |
-| CLEVER | [2211.12054](https://arxiv.org/abs/2211.12054) | 条目 | 见 `_notes/verify_matrix.md` |
+| CLEVER | [2211.12054](https://arxiv.org/abs/2211.12054) | 全文 | 变长 bag；远监督分类 + InfoNCE 形式；关系 query 进注意力；噪声留 future work |
 | SupCon | [2004.11362](https://arxiv.org/abs/2004.11362) | 条目 | — |
 | FNC | [2011.11765](https://arxiv.org/abs/2011.11765) | 条目 | — |
 | IFND | [2106.03719](https://arxiv.org/abs/2106.03719) | 条目 | — |
 | Deep Sets | [1703.06114](https://arxiv.org/abs/1703.06114) | 条目 | — |
 | ABMIL | [1802.04712](https://arxiv.org/abs/1802.04712) | 条目 | — |
 | TransMIL | [2106.00908](https://arxiv.org/abs/2106.00908) | 条目 | — |
-| ViTa | [2504.13037](https://arxiv.org/abs/2504.13037) | 全文 | 见 `_notes/verify_matrix.md` |
-| MaMA | [2409.18119](https://arxiv.org/abs/2409.18119) | 全文 | 见 `_notes/verify_matrix.md` |
-| Factorized Transport | [2512.18117](https://arxiv.org/abs/2512.18117) | 全文 | 见 `_notes/verify_matrix.md` |
+| ViTa | [2504.13037](https://arxiv.org/abs/2504.13037) | 全文 | 9 平面 × 50 帧固定；对比为主 + MAE 前置；表格不进聚合；等权池化 |
+| MaMA | [2409.18119](https://arxiv.org/abs/2409.18119) | 全文 | 4 视图/study；对比；同 study 随机抽一图作正样本；不加权 |
+| Factorized Transport | [2512.18117](https://arxiv.org/abs/2512.18117) | 全文 | 变长（m≈10/n≈6）；**对比**；权重是视图类型常数，不来自内容 |
 | DVCCA | [1610.03454](https://arxiv.org/abs/1610.03454) | 全文 | — |
-| TGV | [2503.14998](https://arxiv.org/abs/2503.14998) | 条目 | 见 `_notes/verify_matrix.md` |
+| TGV | [2503.14998](https://arxiv.org/abs/2503.14998) | 全文 | 样本是 volume（11×10）；对比；条件不进聚合；只按 h 过滤跨病人假负 |
 | TIP | [2407.07582](https://arxiv.org/abs/2407.07582) | 条目（代码另核） | — |
 | BiListing | [2508.20396](https://arxiv.org/abs/2508.20396) | 条目 | — |
 | MMCL | [2303.14080](https://arxiv.org/abs/2303.14080) | 条目 | — |
@@ -202,8 +206,10 @@
 
 与旧笔记的三处冲突，按原文为准：
 
-1. **ViTa 没有池化消融**：全文 `pool` 出现 13 处，无一处是实验；所以只能说"用了平均"，不能说"平均不劣于注意力"。
+1. **ViTa 没有池化消融**：全文 `pool` 出现 13 处，无一处是实验；所以只能说"用了平均"，不能说"平均不劣于注意力"。二次核对另确认它是 9 个平面 × 50 帧、Stage I MAE + Stage II CLIP，且表格不进聚合。
 2. **2602.12727 仍是预印本**：全文保留投稿模板占位符（DOI 栏为 X）。引用写"预印本"比写 KDD'26 稳。
 3. **MCAT 的 arXiv 号**：检索里常被当成 MCAT 的 `2103.13023` 实为 Kataoka 等 FDSL，不是 MCAT；MCAT 只有 DOI。
+4. **Factorized Transport 是对比学习**：旧笔记写"商品交互、非对比"，原文是推广 CLIP 的 factorized transport + InfoNCE，WSDM'26。写进 related work 时它的身份是"多视图对比 + 固定权重"，不是"排序任务"。
+5. **TGV 不是单图**：输入是 11 切片 × 10 帧的 volume，"multiple pairs" 指 batch 内跨病人高度相似，与"一条记录多图"无关。
 
 数据集与官方实现不在本表：DVM-CAR、M5Product、UK Biobank 见 `problem.md`，TIP 官方配置见 `CODE_GUIDE.md`。
