@@ -12,16 +12,6 @@ from common import read_config, make_model, new_output_dir
 from data.dvm_bag import DVMBagDataModule
 
 
-class SamplerEpoch(pl.Callback):
-    """每轮开始前推进组批采样器的轮次，避免每轮都用同一打乱顺序。"""
-
-    def on_train_epoch_start(self, trainer, pl_module):
-        loader = trainer.train_dataloader
-        sampler = getattr(loader, "batch_sampler", None)
-        if hasattr(sampler, "set_epoch"):
-            sampler.set_epoch(trainer.current_epoch)
-
-
 def main():
     """
     TIP 三损失预训练。
@@ -112,7 +102,7 @@ def main():
         filename="best", save_last=True, save_top_k=1,
         save_on_train_epoch_end=False, enable_version_counter=False,
     )
-    callbacks = [callback, LearningRateMonitor(logging_interval="epoch"), SamplerEpoch()]
+    callbacks = [callback, LearningRateMonitor(logging_interval="epoch")]
     if selection["enabled"]:
         callbacks.append(EarlyStopping(
             monitor=selection["monitor"], mode="min",

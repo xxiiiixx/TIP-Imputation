@@ -6,7 +6,7 @@ from torch import nn
 import pytorch_lightning as pl
 from torchvision.models import resnet50, ResNet50_Weights
 from .blocks import TabularTransformerEncoder, MultimodalTransformerEncoder, TabularPredictor
-from .losses import contrastive, reconstruction, negative_indices
+from .losses import negative_indices
 
 
 def projection(n, h, o):
@@ -45,15 +45,6 @@ class TIP(pl.LightningModule):
         f = self.encoder_imaging(x)
         return self.projector_imaging(f.mean((2, 3))), f
 
-    def forward(self, image, values, missing):
-        """推理前向：image [B,3,H,W]、values/missing [B,C+N]。
-
-        missing=True 表示不可见；输出类别 logits [B,C,K]、数值 [B,N,1]。
-        例：missing[:,0]=True 时，第一类别字段的输入值不会进入编码器。"""
-        _, f = self.image(image)
-        t = self.encoder_tabular(values, missing, missing)
-        return self.predictor_tabular(self.encoder_multimodal(t, f))
-
     def matching(self, f, t, logits, negatives=None):
         """ITM：空间图像 f、表格序列 t、ITC 相似度 logits [B,B] → 标量损失。
 
@@ -64,36 +55,6 @@ class TIP(pl.LightningModule):
         z = self.itm_head(torch.cat([pos, neg]))
         labels = torch.cat([torch.ones(len(f)), torch.zeros(2 * len(f))]).long().to(f.device)
         return nn.functional.cross_entropy(z, labels)
-
-    def pretrain_loss(self, b, validation=False):
-        """计算官方 ITC/ITM/MTR，默认总损失为三项算术平均。
-
-        b 为 DataModule 的字典批次；验证时 ITC 使用原始表格与未增强图像。
-        MTR 仅在人工遮盖且有真值的 b['mask'] 位置监督。返回 (loss, 各项字典)。"""
-        zi, f = self.image(b["image"])
-        x = b["target"] if validation else b["corrupt"]
-        t = self.encoder_tabular(x, b["natural"], b["natural"])
-        zt = self.projector_tabular(t[:, 0])
-        itc, logits = contrastive(
-            zi, zt, self.cfg["loss"]["temperature"], self.cfg["loss"]["itc_alpha"]
-        )
-        itm = self.matching(f, t, logits)
-        tmask = self.encoder_tabular(b["input"], b["missing"], b["missing"])
-        pred = self.predictor_tabular(self.encoder_multimodal(tmask, f))
-        mtr = reconstruction(pred, b["target"], b["mask"], self.encoder_tabular.cat_offsets)
-        w = self.cfg["loss"]["weights"]
-        return (itc * w[0] + itm * w[1] + mtr * w[2]) / sum(w), {"itc": itc, "itm": itm, "mtr": mtr}
-
-    def step(self, batch, split):
-        """计算一个训练/验证 batch 的损失，并按真实 batch 大小汇总 epoch 指标。"""
-        loss, terms = self.pretrain_loss(batch, validation=split == "val")
-        self.log_dict(
-            {f"{split}/{k}": v for k, v in {"loss": loss, **terms}.items()},
-            on_step=False,
-            on_epoch=True,
-            batch_size=len(batch["image"]),
-        )
-        return loss
 
     def training_step(self, batch, batch_idx):
         return self.step(batch, "train")
