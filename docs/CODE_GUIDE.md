@@ -11,9 +11,11 @@
 | 5 | `models/tip.py`：`forward`、`pretrain_loss`；`models/tip_bag.py` | TIP 推理前向以及 ITC/ITM/MTR 预训练；bag 版只改图像池化与 ITC 的样本粒度 |
 | 6 | `models/losses.py` | 每单元损失、按类别/数值分别归约、对比损失及 ITM 负采样 |
 | 7 | `common.py`、`train.py` | 配置解析、初始化/续训、Lightning 和 CSV 日志 |
-| 8 | `evaluate.py` | 统一 Mask 评测与 `mean` / `tip_direct` 两个参照 |
+| 8 | `evaluate.py`、`bag_eval.py` | 统一 Mask 评测与 `mean` / `tip_direct` 两个参照；评测只有一种粒度（一条记录一个样本），`--sample first` 时就是官方一图一表口径 |
 
 `tools/inspect_data.py` 是 Notebook 复用的数据准备函数，`tools/inspect_viewpoints.py` 是 S1 诊断脚本。模型与评测不依赖 Hydra、WandB 或注册表。
+
+`tests/` 是不需要 torch 的回归测试（`python -m unittest discover -s tests -v`）：守住"评测只剩 bag 一种粒度"和"单图模型只能配 `sample=first`"这两条，防止 `--images` 或多图评测路径悄悄回来。
 
 ## 2. 数据与 TIP
 
