@@ -78,6 +78,12 @@ class CrossEvalIsAllowed(unittest.TestCase):
         self.assertIn("sample_binding(trained_sample, cfg", source)
         self.assertNotIn("p.error(mismatch)", source)
 
+    def test_image_ablation_flag_exists(self):
+        """没有这个开关，就答不了"这个字段是看图补的还是看连续字段补的"。"""
+        source = (ROOT / "evaluate.py").read_text(encoding="utf-8")
+        self.assertIn('"--image"', source)
+        self.assertIn('ev["image"] = a.image', source)
+
 
 if __name__ == "__main__":
     unittest.main()

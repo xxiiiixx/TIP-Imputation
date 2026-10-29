@@ -99,6 +99,11 @@ def main():
         choices=("all", "first", "random"),
         help="覆盖 data.sample：bag 里装几张图。first 与 1:1 基线同一张首图；random 在评测时固定用首图",
     )
+    p.add_argument(
+        "--image",
+        choices=("normal", "zero"),
+        help="覆盖 evaluation.image：zero 把图置零，用来量图像对某个字段到底贡献多少",
+    )
     a = p.parse_args()
 
     cfg = experiment_config(a.config, a.experiment)
@@ -119,6 +124,8 @@ def main():
     if a.sample is not None:
         cfg["data"]["sample"] = a.sample
     cfg["data"]["sample"] = sample_mode(cfg["data"]["sample"])
+    if a.image is not None:
+        ev["image"] = a.image
     checkpoint, baseline = ev["checkpoint"], ev["baseline"]
     if baseline not in (None, "mean_mode") or bool(checkpoint) == bool(baseline):
         p.error("在配置中设置 checkpoint 或 baseline=mean_mode，二者只能选一个。")
