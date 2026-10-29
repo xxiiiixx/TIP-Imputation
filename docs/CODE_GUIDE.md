@@ -4,7 +4,7 @@
 
 | 顺序 | 文件 / 主要函数 | 负责什么 |
 |---|---|---|
-| 1 | `configs/base.yaml` + `configs/dvm.yaml` / `configs/dvm.yaml` | 共用超参在 base；两个子配置只写差异（路径、批大小、bag 开关），读取时深合并 |
+| 1 | `configs/base.yaml` + `configs/dvm.yaml` | 共用超参在 base（`sample: first`，即官方一图一表口径）；`dvm.yaml` 只写差异（路径、批大小 256、`sample: all`、`k_max: 4`、`aggregate`），读取时深合并 |
 | 2 | `prepare.py`、`preprocess_dvm.ipynb` | CSV 关联、完整样本清洗、划分、训练集编码及图像索引 |
 | 3 | `data/dvm.py`（共享管线）+ `data/tipbag_data.py`（唯一数据集） | 取图/增强/三种 Mask/输入与目标分离都写在 `dvm.py` 的模块级函数里；`TIPBagDataset` 按记录装袋后复用它们。没有逐行数据集 |
 | 4 | `models/blocks.py` | 特征 token、表格 Transformer、跨模态 Transformer、重建头 |
@@ -25,6 +25,14 @@
 - `input [B,17]` 经表格编码器得到 `t [B,18,D]`，首个 token 为 CLS。
 - 跨模态编码器使用表格 token 查询视觉网格，输出 `u [B,18,D]`。
 - `TabularPredictor` 输出类别 logits `[B,C,K]` 和标准化数值 `[B,N,1]`。
+
+一个 batch 长这样（batch=2，袋内最多 4 张）：
+
+```text
+images [2,4,3,128,128]   第一行 4 张图；第二行只有 2 张，后两格是补齐位
+bag    [2,4]             [[T,T,T,T],[T,T,F,F]]  False 的位置不编码、不参与池化
+input  [2,17]            表格只有一份，不随图数重复
+```
 
 `natural` 表示无可用答案的位置，`mask` 表示有答案但人工遮盖的位置，`missing=natural|mask` 表示模型不可见位置。Dataset 对隐藏输入清零，编码器用 MSK token 替换；`target` 的真值只交给损失和离线评测。
 
@@ -57,7 +65,7 @@ u → TabularPredictor → 类别 logits [B,C,K]、数值 [B,N,1]
 
 ## 5. 训练与加载
 
-`train.py` 调用 TIP 的 `pretrain_loss`，保留 ITC/ITM/MTR。best 与早停监控验证集 `val/mtr`。
+`train.py` 调用 `TIPBag.pretrain_loss`，保留 ITC/ITM/MTR。best 与早停都监控验证集 `val/mtr`。
 
 `common.read_config` 读取顶层配置用于预训练；`common.experiment_config` 在此基础上解析评测实验的输出目录与 checkpoint（`mean` 走常数基线，`tip_direct` 走 TIP checkpoint）。
 
