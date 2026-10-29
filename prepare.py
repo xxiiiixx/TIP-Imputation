@@ -83,17 +83,18 @@ def read_tables(raw_root):
 
 
 def sample_images_per_record(images, k_max=None, seed=2022, valid_column=None):
-    """每条记录最多留 k_max 张图：先保留首图，再从其余图里随机补 k_max-1 张。
+    """每条记录最多留 k_max 张图：首图必留，再从其余图里随机补 k_max-1 张。
 
-    首图定义为 `drop_duplicates("Adv_ID")` 会保留的那一张（Image_table 中该 Adv_ID
-    的第一行）。这样多图模式的**记录集合与 1:1 基线逐条一致**，唯一变化的变量是
-    「每条记录留几张图」，否则两边的 N 不同、不可比。
+    首图 = `drop_duplicates("Adv_ID")` 会保留的那一张（Image_table 里该 Adv_ID 的第一行）。
+    固定首图是为了让记录集合与"只留首图"的单图基线逐条一致，唯一变量只是留几张。
 
-    valid_column 给出时（如 "Predicted_viewpoint"），只有该列非空的行能进入补充池：
-    后续 dropna 会删掉这类行，若抽进来只会让这条记录少一张图，与基线不可比。
-    首图不受此限制——基线也是先留首图再 dropna，条件必须相同。
+        9 张图的记录 + k_max=4  →  首图 + 3 张随机（不是 4 张随机）
 
-    k_max=None 表示全部保留；k_max<=1 退化为 1:1。抽样由 seed 固定，可复现。
+    valid_column 给出时（如 "Predicted_viewpoint"），只有该列非空的行才进补充池：
+    后续 dropna 会删掉这类行，抽进来只会让记录无故少一图。首图不受此限——基线也是
+    先留首图再 dropna，两边条件必须相同。
+
+    k_max=None 全留；k_max<=1 退化为只留首图。抽样由 seed 固定。
     """
     if not k_max:
         return images
@@ -186,7 +187,7 @@ def merge_tables(tables, minimum_model_count, k_max=None, seed=2022):
     df = df.dropna(subset=CATEGORICAL + NUMERICAL).copy()
     record("完整样本清洗：17 个输入字段均非缺失", df)
     # 删除尺寸缺失行后再计数，否则保留的车型可能已不足阈值。
-    # 多图模式按记录数而不是图像数筛车型，否则与官方协议不可比。
+    # 按记录数而不是图像数筛车型：否则图多的记录被重复计数。
     per_record = df.drop_duplicates("Adv_ID")
     counts = per_record["Genmodel_ID"].value_counts()
     df = df[df["Genmodel_ID"].isin(counts[counts >= minimum_model_count].index)].copy()
@@ -209,7 +210,7 @@ def split_frames(frame, cfg):
     Genmodel_ID 只用于分层与最低样本数筛选，不进入模型的 17 个输入字段。
     """
     if "Adv_ID" in frame.columns:
-        # 多图模式：按记录划分，同一 Adv_ID 的所有图必须进同一个 split（否则泄漏）。
+        # 按记录划分：同一 Adv_ID 的所有图进同一个 split，否则跨 split 泄漏。
         records = frame.drop_duplicates("Adv_ID").set_index("Adv_ID")
         strat = records["Genmodel_ID"]
         rest, test = train_test_split(
@@ -297,7 +298,7 @@ def save_prepared(arrays, manifests, meta, root):
         adv = [set(m["adv_id"]) for m in manifests.values()]
         assert all(
             adv[i].isdisjoint(adv[j]) for i in range(3) for j in range(i + 1, 3)
-        ), "同一 Adv_ID 的多张图跨 split 会泄漏；多图模式必须按记录划分。"
+        ), "同一 Adv_ID 的多张图跨 split 会泄漏；必须按记录划分。"
     for split, (x, observed) in arrays.items():
         np.save(root / f"{split}_values.npy", x)
         np.save(root / f"{split}_observed.npy", observed)

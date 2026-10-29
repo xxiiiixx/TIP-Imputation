@@ -1,11 +1,13 @@
-"""多图 bag 数据集：一条记录一个样本，(表格行, ≤k_max 张图)。
+"""一条记录 = 一个样本：(一行表格, 1..k_max 张图)。
 
-与 `data/dvm.py` 的差别只在样本粒度：
-  · 单图模式：一行 manifest = 一个样本（一条记录可能占多行，同一记录的多张图互不相识）。
-  · bag 模式：一条 adv_id = 一个样本，其所有图装进同一个 bag，表格特征只有一份。
+样本按 `adv_id` 切，不按 manifest 行切——同一记录的多张图必须同时出现在一个样本里，
+否则 ITC 会把"同一辆车的另一个朝向"当成负样本。
 
-预处理产物完全相同（都用 `prepare.py --multi-image` 生成的 ≤k_max 行/记录），
-所以两种模式可以直接读同一个 `data.root`，样本集也完全一致。
+    batch = next(iter(loader))
+    batch["images"]  # [B, n, 3, H, W]，n 是本批内最大的袋
+    batch["bag"]     # [B, n] bool，False 是补齐位（图少的记录不重复采样）
+
+官方一图一表就是 n 恒为 1 的特例：`data.sample: first` + 1:1 预处理产物。
 """
 
 from collections import OrderedDict
@@ -42,8 +44,8 @@ class TIPBagDataset(Dataset):
         # 档位在构造时定死并校验：拼错的名字不能静默变成 all。
         self.mode = sample_mode(self.d.get("sample"))
         if evaluation and cfg["evaluation"]["image"] == "shuffle":
-            # 逐行数据集曾用轮换其他记录的图实现 shuffle；bag 没有这条通路，
-            # 静默忽略会让"shuffle 消融"其实是 normal，所以直接报错。
+            # 逐行数据集靠轮换别的记录的图来 shuffle；bag 没有这条通路。
+            # 静默忽略会让"shuffle 消融"悄悄等于 normal，所以直接报错。
             raise NotImplementedError("evaluation.image=shuffle 尚未在 bag 数据集实现")
         adv = (
             self.manifest["adv_id"].tolist()

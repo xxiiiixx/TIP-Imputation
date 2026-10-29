@@ -61,7 +61,7 @@ def evaluation_mask(values, observed, cfg):
         )
         mask[:, fields] = True
     elif mechanism == "mcar":
-        # 按单元格无放回抽固定数量，只遮盖有真值的位置；与预训练逐行 mask 区分。
+        # 按单元格无放回抽固定数量，只遮有真值的位置。
         ids = np.flatnonzero(observed)
         mask = np.zeros(values.size, bool)
         mask[rng.choice(ids, round(len(ids) * rate), replace=False)] = True
@@ -100,7 +100,7 @@ def evaluation_mask(values, observed, cfg):
 
 
 def build_transforms(d):
-    """官方强增强 + 评测 resize；逐行与 bag 两种数据集共用同一套。"""
+    """官方强增强 + 评测 resize。训练与评测、bag 与视图工具共用同一套。"""
     augment = A.Compose(
         [
             A.ColorJitter(

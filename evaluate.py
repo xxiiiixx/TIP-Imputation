@@ -138,7 +138,7 @@ def main():
 
     # 评测只有一种粒度：一条记录一个样本（bag）。旧 checkpoint 是 TIP（只认单图），
     # 这类模型由 predict_batch 取每袋首图——在同一产物内与提交前的 row 路径逐位相同；
-    # 换产物（1:1 ↔ 多图）时 mask 的抽样池变了，只保证记录集一致，不保证逐位相同。
+    # mask 按 manifest 行抽：换产物后行池不同，记录集一致但抽到的格子不同。
     split = cfg["evaluation"]["split"]
     ds = TIPBagDataset(cfg, split, evaluation=True)
     truth, eval_mask, observed = ds.record_x, ds.record_mask, ds.record_observed

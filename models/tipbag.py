@@ -1,4 +1,11 @@
-"""TIP 预训练与推理：官方三损失（ITC/ITM/MTR），Lightning 管理训练。"""
+"""TIPBag：一条记录（1..k_max 张图 + 一行表格）的三损失对比预训练。
+
+    ITC  袋向量 ↔ 表格向量做 InfoNCE，袋级为主、图像级为辅助项
+    ITM  逐个 (袋, 表格) 判是否配对，困难负样本由相似度采
+    MTR  遮住表格的单元，用图 + 剩余字段重建
+
+评测走 `predict_bag`：整袋进模型，不再逐图。
+"""
 
 import math
 import torch
@@ -25,10 +32,10 @@ def _segment_softmax(scores, owner, b):
 
 
 class TIPBag(pl.LightningModule):
-    """TIP 三损失预训练。
+    """三损失预训练主体。
 
-    cfg 来自 YAML，metadata 来自预处理；类别数从训练词典读取，不硬编码。
-    B=批大小，C=类别字段数，K=类别总数，N=数值字段数，D=隐藏维度。"""
+    cfg 来自 YAML，metadata 来自预处理；类别数从训练词典读，不硬编码。
+    记 B=记录数、n=袋内最大图数、C=类别字段数、N=数值字段数、P=嵌入维度。"""
 
     def __init__(self, cfg, metadata):
         super().__init__()

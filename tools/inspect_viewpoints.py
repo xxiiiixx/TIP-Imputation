@@ -125,7 +125,7 @@ def pool_viewpoints(cfg):
 
 
 def bag_viewpoints(cfg):
-    """bag 口径：manifest 里实际进训练的 ≤k_max 行，逐行匹配视角。"""
+    """bag 口径：manifest 里真正进训练的 ≤k_max 行（模型看到的那些）。"""
     images = read_image_table(cfg["prepare"]["raw_root"])
     name = images["Image_name"].astype(str)
     conflicts = int((images.groupby(name)["Predicted_viewpoint"].nunique() > 1).sum())
@@ -172,7 +172,7 @@ def surviving_ids(root, splits=SPLITS):
         manifest = read_manifest(root, split)
         if "adv_id" in manifest.columns:
             ids.update(manifest["adv_id"].astype(str))
-        else:  # 1:1 产物没有 adv_id 列，用 sample_id 的前两段还原
+        else:  # 单图产物没有 adv_id 列，从 sample_id 的前两段还原
             ids.update(manifest["sample_id"].astype(str).str.split("$$").str[:2].str.join("$$"))
     return ids
 
@@ -273,7 +273,7 @@ def embedding_redundancy(cfg, checkpoint, max_records=400, seed=2022, batch=16, 
     """用预训练图像编码器替代颜色直方图：bag 内 / 跨 bag 余弦。
 
     分两个空间报：projector 输出（ITC 实际度量相似度的空间）与 ResNet 池化特征。
-    split 默认为 train（该 split 的首图在 1:1 预训练里被见过，within 会被抬高）；
+    split 默认 train（首图在单图预训练里被见过，within 会被抬高，故可换 test 复核）；
     要判断"没见过的记录是否也这么接近"，传 test。
     """
     import torch
