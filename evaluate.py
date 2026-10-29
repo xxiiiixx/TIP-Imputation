@@ -12,6 +12,7 @@ from torch.utils.data import DataLoader
 from tipbag_eval import predict_batch, sample_binding, sample_mode
 from common import EXPERIMENTS, experiment_config, load_model, new_output_dir
 from data.dvm import load_metadata, read_split
+from eval_metrics import continuous_aggregates
 from data.tipbag_data import TIPBagDataset, collate_bags
 
 
@@ -58,6 +59,15 @@ def metrics(pred, truth, mask, meta):
             for k in ["standardized_mae", "standardized_rmse"]
         }
         if mask[:, nc:].any()
+        else None
+    )
+    pooled = continuous_aggregates(
+        {n: r["standardized_rmse"] for n, r in result["numerical"].items() if r["n"]},
+        {n: r["n"] for n, r in result["numerical"].items() if r["n"]},
+    )
+    result["numerical_micro_pooled"] = (
+        {"standardized_rmse": pooled["micro"], "n": pooled["n"], "fields": pooled["fields"]}
+        if pooled["micro"] is not None
         else None
     )
     return result
