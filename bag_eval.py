@@ -38,7 +38,7 @@ def sample_binding(trained, evaluating):
 def predict_batch(model, batch):
     """bag 批次 → (类别 logits, 数值预测)。
 
-    评测只有一种模型（TIPBag），所以只有一条路径：整袋进 predict_bag。
+    评测只有一种模型（TIP），所以只有一条路径：整袋进 predict_bag。
     单图情形是它的特例（bag 里有 1 张），不再需要单图分支。
     """
     return model.predict_bag(

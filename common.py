@@ -64,15 +64,15 @@ def new_output_dir(path):
 
 
 def make_model(cfg, meta):
-    """只构建 TIPBag。
+    """只构建 TIP。
 
-    1:1 产物就是 bag 只有一张图的特例（models/tip_bag.py 的 ag() 单图时
-    与 TIP.image() 逐位相等），所以框架只剩一套：模型永远是 TIPBag，
+    1:1 产物就是 bag 只有一张图的特例（`bag()` 单图时
+    与 TIP.image() 逐位相等），所以框架只剩一套：模型永远是 TIP，
     官方 checkpoint（aggregate=mean 时参数集合与 TIP 完全相同）可直接 strict 加载。
     """
-    from models.tip_bag import TIPBag
+    from models.tip import TIP
 
-    return TIPBag(cfg, meta)
+    return TIP(cfg, meta)
 
 
 def load_model(checkpoint, cfg, meta):

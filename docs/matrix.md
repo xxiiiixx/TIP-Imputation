@@ -105,7 +105,7 @@
 | 多图只进训练信号、推理单图 | MaMA、TGV（跨病人正对）；Factorized Transport 不属此档（训练期 rolling 抽一张、索引期用全部视图） | 训练期图集 | 我们 S3 的「随机一张」支路就是这一类 |
 | 跨记录配对 | TGV | 由表格相似度连起来的两个病人 | 我们的 bag 内配对是「同记录」，与它正交 |
 
-五个格子的分界不是任务，而是「模型在哪一步看到第二个实例」：配对表、损失、聚合、索引。项目现在只用了第一格（`data/dvm_bag.py:68-97` 取全部图，但 `models/tip_bag.py:29` 把它们平均成一个向量）。
+五个格子的分界不是任务，而是「模型在哪一步看到第二个实例」：配对表、损失、聚合、索引。项目现在只用了第一格（`data/dvm_bag.py:68-97` 取全部图，但 `models/tip.py 的 bag()` 把它们平均成一个向量）。
 
 四条推论：
 
@@ -118,7 +118,7 @@
 
 | 档 | 论文 | 具体形式 | 备注 |
 |---|---|---|---|
-| 平均（含固定加权） | ViTa、Deep Sets（mean 特例）、Factorized Transport（α 常数加权）、TIP 的 fbag 平均 | Stage II 前 mean pooling；ρ(Σφ(x))；索引期按常数 α 融合 | 我们当前的实参（`models/tip_bag.py:29`）；Factorized 的权重不随记录变 |
+| 平均（含固定加权） | ViTa、Deep Sets（mean 特例）、Factorized Transport（α 常数加权）、TIP 的 fbag 平均 | Stage II 前 mean pooling；ρ(Σφ(x))；索引期按常数 α 融合 | 我们当前的实参（`models/tip.py 的 bag()`）；Factorized 的权重不随记录变 |
 | 注意力 | ABMIL、DSMIL、CLEVER、MCAT、TransMIL | 学实例权重后加权求和／max 分支 | 无条件是 M1；带条件是 M2 |
 | Transformer | TransMIL、EchoTab | 实例间或视图间交互后再聚合 | EchoTab 的 query 来自表格，属条件化 |
 | 条件化 | MCAT、EchoTab、HyperAdAgFormer、FiLM、DFPL | 表格／基因组／问题／原型进入权重或仿射 | 五篇里三篇的证据在医学影像（MCAT、EchoTab、HyperAdAgFormer）；DFPL 条目未说影像类型，FiLM 是 CLEVR 合成图 |
@@ -167,7 +167,7 @@
 
 | 可借鉴的做法 | 出处论文 | 落到我们代码/实验的哪里 | 依据强度 |
 |---|---|---|---|
-| 字段级 query 对 bag 内 patch 做 cross-attention | EchoTab §2.2 | 新增 `models/aggregator.py`，在 `models/tip_bag.py:19-29` 的 `bag()` 之后接线（S6） | 已验证（原文） |
+| 字段级 query 对 bag 内 patch 做 cross-attention | EchoTab §2.2 | 新增 `models/aggregator.py`，在 `models/tip.py 的 bag()` 的 `bag()` 之后接线（S6） | 已验证（原文） |
 | 重建只对「图像可提供」字段计损 | EchoTab §2.4、§3.4；E0 判据 | `tools/probe_modality_gap.py` 先筛字段（E0），再在 `models/tip.py:81-83` 的 MTR 分支加字段掩码（S8） | 推测（原文是医学字段，汽车字段要自己筛） |
 | 按字段方差归一化 MSE | EchoTab §2.4 式5 | `models/losses.py:52-54` 的 `reconstruction` 改归一化 | 已验证（原文） |
 | 不加负样本的重建路径作为对照组 | EchoTab §2.4 | 与 `models/losses.py:7-13` 的 ITC 并做「有／无对比项」消融（S6） | 推测 |
@@ -183,7 +183,7 @@
 | 顺序置换对照（置换不变是硬要求） | Logit-Attention Divergence 条目；Deep Sets §B | `data/dvm_bag.py:68-97` 的 `__getitem__` 里对 `rows` 重排做对照（S4；对我们数据的影响待验证） | 已验证（条目） |
 | 表格私有分支只在训练期重建 | DVCCA §3、§4.1 | `models/tip.py:81-83` 的 MTR 分支旁挂私有头；私有表格编码器需新增 `models/blocks.py` 的类 | 推测 |
 | 表格掩码比例在我们数据上的最优值 | MaMA 表8、表10 | `models/tip.py:74-75` 的字段 drop 比例做小扫（S2 附带） | 待验证 |
-| 条件化聚合在 k≤4 时是否仍优于平均池化 | §2.2／§2.3 的空格 + ViTa 无消融 | 对照组落在 `models/tip_bag.py:19-29` 的 `bag()` 两档聚合；条件化分支需新增 `models/aggregator.py`（S5／S6） | 待验证 |
+| 条件化聚合在 k≤4 时是否仍优于平均池化 | §2.2／§2.3 的空格 + ViTa 无消融 | 对照组落在 `models/tip.py 的 bag()` 的 `bag()` 两档聚合；条件化分支需新增 `models/aggregator.py`（S5／S6） | 待验证 |
 
 「依据强度」三档的用法：**已验证（原文）** 指笔记里有条款、式号或数字支撑；**推测** 指机制从原文可推、但原文没在同类数据上演示；**待验证** 指结论要我们自己实验才能定，不能写进正文主张。
 
