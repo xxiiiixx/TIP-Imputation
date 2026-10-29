@@ -4,7 +4,7 @@
 
 | 顺序 | 文件 / 主要函数 | 负责什么 |
 |---|---|---|
-| 1 | `configs/base.yaml` + `configs/dvm.yaml` / `configs/dvm_bag.yaml` | 共用超参在 base；两个子配置只写差异（路径、批大小、bag 开关），读取时深合并 |
+| 1 | `configs/base.yaml` + `configs/dvm.yaml` / `configs/dvm.yaml` | 共用超参在 base；两个子配置只写差异（路径、批大小、bag 开关），读取时深合并 |
 | 2 | `prepare.py`、`preprocess_dvm.ipynb` | CSV 关联、完整样本清洗、划分、训练集编码及图像索引 |
 | 3 | `data/dvm.py`（共享管线）+ `data/dvm_bag.py`（唯一数据集） | 取图/增强/三种 Mask/输入与目标分离都写在 `dvm.py` 的模块级函数里；`DVMBagDataset` 按记录装袋后复用它们。没有逐行数据集 |
 | 4 | `models/blocks.py` | 特征 token、表格 Transformer、跨模态 Transformer、重建头 |

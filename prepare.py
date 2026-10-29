@@ -114,12 +114,11 @@ def sample_images_per_record(images, k_max=None, seed=2022, valid_column=None):
     return frame.loc[keep, images.columns].reset_index(drop=True)
 
 
-def merge_tables(tables, minimum_model_count, multi_image=False, k_max=None, seed=2022):
+def merge_tables(tables, minimum_model_count, k_max=None, seed=2022):
     """保留 17 个输入字段均完整的广告，返回未编码表。
 
-    默认 multi_image=False 与官方一致：每条广告只留一张图，索引为 Adv_ID。
-    multi_image=True 保留每条广告最多 k_max 张图（None=全保留），索引改为
-    sample_id（Adv_ID$$Image_name），并另存 Adv_ID 列；行数=图像数，不等于广告数。
+    每条广告保留最多 k_max 张图（None=全保留）：首图 + 随机补 k_max-1 张。
+    索引为 sample_id（Adv_ID$$Image_name），并另存 Adv_ID 列；行数=图像数。
     顺序：广告/价格/图像合并 → 全表 dropna → 数值转换后二次 dropna
     → 关联物理尺寸 → 删除任一输入缺失的行 → 车型数量筛选。
     这是完整样本实验协议，额外删行不同于官方；阶段计数放在 frame.attrs 中。
@@ -138,12 +137,9 @@ def merge_tables(tables, minimum_model_count, multi_image=False, k_max=None, see
                            "较上步减少": previous - len(data)})
 
     images["Adv_ID"] = images["Image_ID"].str.split("$$", regex=False).str[:2].str.join("$$")
-    if multi_image:
-        images = sample_images_per_record(
-            images, k_max=k_max, seed=seed, valid_column="Predicted_viewpoint"
-        )
-    else:
-        images = images.drop_duplicates("Adv_ID")
+    images = sample_images_per_record(
+        images, k_max=k_max, seed=seed, valid_column="Predicted_viewpoint"
+    )
     df = ads.merge(
         price[["Genmodel_ID", "Entry_price", "Year"]],
         left_on=["Genmodel_ID", "Reg_year"],
@@ -151,9 +147,9 @@ def merge_tables(tables, minimum_model_count, multi_image=False, k_max=None, see
     )
     record("广告与价格合并", df)
     # 官方 cell 7 包含 viewpoint；不能省掉它后声称 dropna 范围相同。
-    # 多图模式下一条广告对应多行图像，左侧唯一、右侧多行 → one_to_many。
+    # 一条广告对应多行图像，左侧唯一、右侧多行 → one_to_many。
     df = df.merge(images[["Adv_ID", "Image_name", "Predicted_viewpoint"]],
-                  on="Adv_ID", validate="one_to_many" if multi_image else "one_to_one")
+                  on="Adv_ID", validate="one_to_many")
     record("关联图像", df)
 
     # 官方 cell 8：检查当时整张合并表，包含尚未选择为模型输入的原始列。
@@ -178,7 +174,7 @@ def merge_tables(tables, minimum_model_count, multi_image=False, k_max=None, see
         physical[["Adv_ID"] + dimensions],
         on="Adv_ID",
         how="left",
-        validate="many_to_one" if multi_image else "one_to_one",
+        validate="many_to_one",
     )
     for column in dimensions:
         df[column] = pd.to_numeric(df[column], errors="coerce")
@@ -191,20 +187,16 @@ def merge_tables(tables, minimum_model_count, multi_image=False, k_max=None, see
     record("完整样本清洗：17 个输入字段均非缺失", df)
     # 删除尺寸缺失行后再计数，否则保留的车型可能已不足阈值。
     # 多图模式按记录数而不是图像数筛车型，否则与官方协议不可比。
-    per_record = df.drop_duplicates("Adv_ID") if multi_image else df
+    per_record = df.drop_duplicates("Adv_ID")
     counts = per_record["Genmodel_ID"].value_counts()
     df = df[df["Genmodel_ID"].isin(counts[counts >= minimum_model_count].index)].copy()
     record(f"完整样本筛选车型：至少 {minimum_model_count} 条", df)
     if df.empty:
         raise ValueError("No complete records remain; check missingness and minimum_model_count.")
-    if multi_image:
-        df["sample_id"] = df["Adv_ID"].astype(str) + "$$" + df["Image_name"].astype(str)
-        df = df.set_index("sample_id")
-        assert df.index.is_unique, "sample_id must be unique"
-        df.attrs["records"] = int(df["Adv_ID"].nunique())
-    else:
-        df = df.set_index("Adv_ID")
-        assert df.index.is_unique
+    df["sample_id"] = df["Adv_ID"].astype(str) + "$$" + df["Image_name"].astype(str)
+    df = df.set_index("sample_id")
+    assert df.index.is_unique, "sample_id must be unique"
+    df.attrs["records"] = int(df["Adv_ID"].nunique())
     df.attrs["cleaning_counts"] = counts_log
     print(pd.DataFrame(counts_log).to_string(index=False))
     return df
@@ -269,13 +261,9 @@ def make_manifests(frames):
     }
 
 
-def raw_metadata(meta, multi_image=False):
+def raw_metadata(meta):
     """记录原始数据协议；与官方已导出数据区分，避免混用评测结论。"""
-    meta["protocol"] = (
-        "raw_complete_case_train_only_v3_multi"
-        if multi_image
-        else "raw_complete_case_train_only_v3"
-    )
+    meta["protocol"] = "raw_complete_case_train_only_v3_multi"
     meta["notes"] = (
         "Official early dropna stages, followed by complete-case filtering over all 17 input fields including physical dimensions, then model-count filtering. Train-only encoding/normalization; validation/test OOV excluded from supervision. No label-derived filling or jitter. Correctly aligned stratification."
     )
@@ -285,20 +273,18 @@ def raw_metadata(meta, multi_image=False):
 def raw(cfg):
     """命令行原始数据流程，与 notebook 复用相同分步函数，返回数组、索引、元数据。"""
     prep = cfg["prepare"]
-    multi = bool(prep.get("multi_image", False))
     tables = read_tables(prep["raw_root"])
     frame = merge_tables(
         tables,
         prep["minimum_model_count"],
-        multi_image=multi,
         k_max=prep.get("k_max"),
         seed=prep.get("seed", cfg["seed"]),
     )
     frames = split_frames(frame, prep)
     arrays, meta = encode(frames)
     meta["cleaning_counts"] = frame.attrs["cleaning_counts"]
-    meta["multi_image"] = {"enabled": multi, "k_max": prep.get("k_max")}
-    return arrays, make_manifests(frames), raw_metadata(meta, multi)
+    meta["k_max"] = prep.get("k_max")
+    return arrays, make_manifests(frames), raw_metadata(meta)
 
 
 def save_prepared(arrays, manifests, meta, root):

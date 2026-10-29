@@ -76,9 +76,9 @@ class Configs(unittest.TestCase):
             r"(?m)^\s+sample:\s*first\b",
         )
 
-    def test_bag_overrides_to_all(self):
+    def test_config_overrides_to_all(self):
         self.assertRegex(
-            (ROOT / "configs" / "dvm_bag.yaml").read_text(encoding="utf-8"),
+            (ROOT / "configs" / "dvm.yaml").read_text(encoding="utf-8"),
             r"(?m)^\s+sample:\s*all\b",
         )
 

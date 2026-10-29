@@ -1,17 +1,28 @@
-# 官方 1:1 口径：每条广告一张图（Image_table 去重后的首图）。
+# 唯一的训练/评测配置：一条记录一个样本，表格只有一份，图像按实际张数装袋。
+# 1:1（官方一图一表）就是 sample: first 的同一份配置，不再是另一条数据通路。
 # 共用项在 base.yaml，本文件只写差异。
 base: base.yaml
 
-output: /backup01/caiwang/DVM/runs/tip_complete_v3         # TIP 预训练输出目录
+output: /backup01/caiwang/DVM/runs/tip_bag_v1
 
 data:
-  root: /backup01/caiwang/DVM/dvm_complete_v3    # 仅完整原始样本；不覆盖 v2 数据
-  batch_size: 256
+  root: /backup01/caiwang/DVM/dvm_multi_v1       # 由本文件的 prepare 段生成
+  batch_size: 256                  # 按记录数分批：256 条记录 × 平均 3.6 张 ≈ 930 张图/步
+                                   # 取 256 是为了和官方 1:1 的 batch 256 对齐 ITM 负样本池
+  sample: all                      # all | first | random，S3 三档对照的开关
 
-# 两个评测实验共享同一份 TIP checkpoint 与评测 Mask；路径只在本文件设置。
+prepare:
+  k_max: 4                         # bag 的上限；图少的记录按实际张数装袋
+
+model:
+  aggregate: mean                  # mean（M0 基线）| attention（M1：按图打权重）
+
+loss:
+  image_aux_weight: 0.5            # 图像级多正样本 ITC 的权重；0 = 只算 bag 级
+
 experiments:
-  pretrained_checkpoint: /backup01/caiwang/DVM/runs/tip_complete_v3/checkpoints/best.ckpt
+  pretrained_checkpoint: /backup01/caiwang/DVM/runs/tip_bag_v1/checkpoints/best.ckpt
   mean:
-    evaluation_output: /backup01/caiwang/DVM/runs/tip_baseline/evaluation/val/mean
+    evaluation_output: /backup01/caiwang/DVM/runs/tip_bag_v1/evaluation/val/mean
   tip_direct:
-    evaluation_output: /backup01/caiwang/DVM/runs/tip_baseline/evaluation/val/tip_direct
+    evaluation_output: /backup01/caiwang/DVM/runs/tip_bag_v1/evaluation/val/tip_direct

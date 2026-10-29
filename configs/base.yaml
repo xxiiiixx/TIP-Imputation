@@ -1,4 +1,4 @@
-# 两个配置共用的部分；dvm.yaml（官方 1:1）与 dvm_bag.yaml（bag）只写差异。
+# 共用部分；configs/dvm.yaml 只写差异（路径、批大小、装几张图）。
 # 读取时由 common.read_config 深合并：子文件的同名键覆盖本文件。
 
 seed: 2022
@@ -29,7 +29,7 @@ data:
   blur_sigma: [0.1, 2.0]
   horizontal_probability: 0.5
   val_seed: 2023                   # 验证集掩码的固定种子
-  sample: first                    # bag 里装几张图（all|first|random）；1:1 产物每条记录只有一行，此键无影响
+  sample: first                    # 装几张图（all|first|random）；first 即官方一图一表口径
 
 prepare:
   raw_root: /backup01/caiwang/DVM
@@ -37,7 +37,7 @@ prepare:
   test_fraction: 0.5
   val_fraction_of_remainder: 0.2
   seed: 2022
-  # multi_image / k_max 只在 dvm_bag.yaml 里打开；缺省即官方 1:1。
+  # k_max 在 dvm.yaml 里给：每条记录保留首图 + 随机补 k_max-1 张。
 
 model:
   dim: 512

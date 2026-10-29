@@ -8,7 +8,7 @@
   5. 批内 adv_id 不重复（bag 模式下一条记录只出现一次）。
 
 用法（在仓库根、有 torch 的环境）：
-  python tools/check_bag_batch.py --config configs/dvm_bag.yaml --batch-size 8
+  python tools/check_bag_batch.py --config configs/dvm.yaml --batch-size 8
 """
 
 import argparse
@@ -28,7 +28,7 @@ from data.dvm_bag import DVMBagDataModule
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--config", default="configs/dvm_bag.yaml")
+    p.add_argument("--config", default="configs/dvm.yaml")
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--device", default="cpu")
     p.add_argument("--json", default=None)

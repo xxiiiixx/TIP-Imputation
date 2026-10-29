@@ -14,7 +14,7 @@ pool 与 bag 必须分开报：前者说数据里有几张，后者说模型实�
 
 用法（在仓库根目录）：
 
-    python tools/inspect_viewpoints.py --config configs/dvm_bag.yaml \
+    python tools/inspect_viewpoints.py --config configs/dvm.yaml \
         --json /backup01/caiwang/DVM/s1_viewpoints.json
 
     # 只看视角结构，跳过读图（更快）
@@ -378,7 +378,7 @@ def image_root_stats(cfg, sample=200, seed=2022):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", default="configs/dvm_bag.yaml")
+    p.add_argument("--config", default="configs/dvm.yaml")
     p.add_argument("--mode", choices=("viewpoints", "redundancy", "embedding", "both"), default="both")
     p.add_argument("--max-records", type=int, default=400, help="冗余统计抽多少条记录")
     p.add_argument("--checkpoint", help="--mode embedding 需要：预训练权重，用它抽图像特征")
