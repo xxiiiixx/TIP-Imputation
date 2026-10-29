@@ -1,5 +1,7 @@
 # 跑法：预处理 → 训练 → 评测
 
+数字不进这份文件，进 [results.md](<results.md>)：四行主表、字段级降幅、待跑清单都在那里。
+
 ## 1. 固定共同输入
 
 在 `configs/dvm.yaml` 中设置 `data.root`（预处理产物）、`data.image_root`（原始图，配置 `data.image_format: jpg` 时直接读 300×300 的 jpg，不再落 npy）。两个评测参照共用 metadata、数据划分、图像、评测 Mask 和解码方式。
