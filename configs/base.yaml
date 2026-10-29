@@ -29,6 +29,7 @@ data:
   blur_sigma: [0.1, 2.0]
   horizontal_probability: 0.5
   val_seed: 2023                   # 验证集掩码的固定种子
+  sample: first                    # bag 里装几张图（all|first|random）；1:1 产物每条记录只有一行，此键无影响
 
 prepare:
   raw_root: /backup01/caiwang/DVM

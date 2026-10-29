@@ -9,8 +9,9 @@ import yaml
 import pytorch_lightning as pl
 from sklearn.metrics import accuracy_score, f1_score
 from torch.utils.data import DataLoader
+from bag_eval import predict_batch, require_sample
 from common import EXPERIMENTS, experiment_config, load_model, new_output_dir
-from data.dvm import DVMDataset, DVMDataModule, load_metadata, read_split
+from data.dvm import load_metadata, read_split
 from data.dvm_bag import DVMBagDataset, collate_bags
 
 
@@ -84,11 +85,6 @@ def main():
     p.add_argument("--checkpoint", help="覆盖 experiments.pretrained_checkpoint，用于同协议比两个模型")
     p.add_argument("--output", help="覆盖输出目录（必须是尚不存在的路径）")
     p.add_argument(
-        "--images",
-        choices=("row", "bag"),
-        help="评测粒度：row=每条记录只用一张图（官方口径）；bag=池化该记录的全部图",
-    )
-    p.add_argument(
         "--sample",
         choices=("all", "first", "random"),
         help="覆盖 data.sample：bag 里装几张图。first 与 1:1 基线同一张首图；random 在评测时固定用首图",
@@ -123,25 +119,18 @@ def main():
     meta = load_metadata(cfg["data"]["root"])
     nc = len(meta["categorical"])
 
-    # evaluation=True 保证数据集使用固定评测协议，而不是动态生成缺失掩码。
-    # 图像粒度按配置推断，也可用 --images 覆盖：同一个 bag checkpoint 至少要出
-    # 「每条记录 1 张图」与「池化全部图」两行，否则说不清增益来自多图还是别的。
-    images = a.images or ("bag" if cfg["data"].get("kind") == "bag" else "row")
+    # 评测只有一种粒度：一条记录一个样本（bag）。旧 checkpoint 是 TIP（只认单图），
+    # 这类模型由 predict_batch 取每袋首图，与官方一图一表口径逐位相同；新 checkpoint 走整袋。
     split = cfg["evaluation"]["split"]
-    if images == "bag":
-        ds = DVMBagDataset(cfg, split, evaluation=True)
-        truth, eval_mask, observed = ds.record_x, ds.record_mask, ds.record_observed
-        loader = DataLoader(
-            ds,
-            batch_size=cfg["data"]["batch_size"],
-            num_workers=cfg["data"]["num_workers"],
-            pin_memory=cfg["data"]["pin_memory"],
-            collate_fn=collate_bags,
-        )
-    else:
-        ds = DVMDataset(cfg, split, evaluation=True)
-        truth, eval_mask, observed = ds.x, ds.fixed_mask, ds.observed
-        loader = DVMDataModule(cfg).loader(ds)
+    ds = DVMBagDataset(cfg, split, evaluation=True)
+    truth, eval_mask, observed = ds.record_x, ds.record_mask, ds.record_observed
+    loader = DataLoader(
+        ds,
+        batch_size=cfg["data"]["batch_size"],
+        num_workers=cfg["data"]["num_workers"],
+        pin_memory=cfg["data"]["pin_memory"],
+        collate_fn=collate_bags,
+    )
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     start = time.perf_counter()
@@ -160,24 +149,17 @@ def main():
         params = 0
     else:
         model = load_model(checkpoint, cfg, meta).to(device).eval()
-        if images == "bag" and not hasattr(model, "predict_bag"):
-            p.error("--images bag 需要 bag 模型（config 里 model.kind=bag）；该 checkpoint 只能按行评测。")
+        # 旧 checkpoint 是单图模型，只认每袋首图；sample=all 会被静默截断，所以先拦住。
+        require_sample(cfg["data"]["sample"], model)
         params = sum(p.numel() for p in model.parameters())
         predictions = []
 
         with torch.no_grad():
             for b in loader:
-                if images == "bag":
-                    cat, num = model.predict_bag(
-                        b["images"].to(device),
-                        b["bag"].to(device),
-                        b["input"].to(device),
-                        b["missing"].to(device),
-                    )
-                else:
-                    cat, num = model(
-                        b["image"].to(device), b["input"].to(device), b["missing"].to(device)
-                    )
+                cat, num = predict_batch(
+                    model,
+                    {k: b[k].to(device) for k in ("images", "bag", "input", "missing")},
+                )
 
                 # 全局分类头将所有类别拼接在同一维度，需要通过 offsets 映射回字段内类别索引。
                 offsets = np.cumsum([0] + meta["cardinalities"][:-1])
@@ -201,7 +183,8 @@ def main():
     result.update(
         protocol=meta["protocol"],
         evaluation=cfg["evaluation"],
-        images=images,
+        images="bag",
+        sample=cfg["data"]["sample"],
         checkpoint=checkpoint,
         baseline=baseline,
         achieved_mask_rate=float(eval_mask.sum() / observed.sum()),
