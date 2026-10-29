@@ -16,7 +16,7 @@
 | 总损失 | 默认三项算术平均 | `TipModel3Loss.py` |
 | 优化 | Adam 3e-4、wd=1.5e-6、10 epoch warmup、cosine 至训练上限 | `configs/config_dvm_TIP.yaml`、`utils/utils.py` |
 
-本仓库保持 `models/tip.py`、`models/blocks.py`、`models/losses.py` 和 `data/dvm.py` 与官方 TIP 一致的计算逻辑。
+本仓库保持 `models/tipbag.py`、`models/blocks.py`、`models/losses.py` 和 `data/dvm.py` 与官方 TIP 一致的计算逻辑。
 
 ## 有意保留的差异
 

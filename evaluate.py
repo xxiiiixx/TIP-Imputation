@@ -9,10 +9,10 @@ import yaml
 import pytorch_lightning as pl
 from sklearn.metrics import accuracy_score, f1_score
 from torch.utils.data import DataLoader
-from bag_eval import predict_batch, sample_binding, sample_mode
+from tipbag_eval import predict_batch, sample_binding, sample_mode
 from common import EXPERIMENTS, experiment_config, load_model, new_output_dir
 from data.dvm import load_metadata, read_split
-from data.dvm_bag import DVMBagDataset, collate_bags
+from data.tipbag_data import TIPBagDataset, collate_bags
 
 
 def metrics(pred, truth, mask, meta):
@@ -140,7 +140,7 @@ def main():
     # 这类模型由 predict_batch 取每袋首图——在同一产物内与提交前的 row 路径逐位相同；
     # 换产物（1:1 ↔ 多图）时 mask 的抽样池变了，只保证记录集一致，不保证逐位相同。
     split = cfg["evaluation"]["split"]
-    ds = DVMBagDataset(cfg, split, evaluation=True)
+    ds = TIPBagDataset(cfg, split, evaluation=True)
     truth, eval_mask, observed = ds.record_x, ds.record_mask, ds.record_observed
     loader = DataLoader(
         ds,

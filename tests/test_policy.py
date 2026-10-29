@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from bag_eval import predict_batch, sample_binding, sample_mode
+from tipbag_eval import predict_batch, sample_binding, sample_mode
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -91,7 +91,7 @@ class RemovedPathsStayRemoved(unittest.TestCase):
         self.assertIn('sample=cfg["data"]["sample"]', src)
 
     def test_bag_dataset_fails_loudly(self):
-        src = (ROOT / "data" / "dvm_bag.py").read_text(encoding="utf-8")
+        src = (ROOT / "data" / "tipbag_data.py").read_text(encoding="utf-8")
         self.assertIn("NotImplementedError", src)  # evaluation.image=shuffle
         self.assertIn('raise ValueError("多图产物缺 adv_id 列', src)
 

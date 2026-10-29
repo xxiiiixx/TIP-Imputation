@@ -9,7 +9,7 @@ import pytorch_lightning as pl
 from pytorch_lightning.callbacks import EarlyStopping, ModelCheckpoint, LearningRateMonitor
 from pytorch_lightning.loggers import CSVLogger
 from common import read_config, make_model, new_output_dir
-from data.dvm_bag import DVMBagDataModule
+from data.tipbag_data import TIPBagDataModule
 
 
 def main():
@@ -66,7 +66,7 @@ def main():
     pl.seed_everything(cfg["seed"], workers=True)
 
     # 训练与评测都只有一个数据集：一条记录一个样本，装几张图由 data.sample 决定。
-    dm = DVMBagDataModule(cfg)
+    dm = TIPBagDataModule(cfg)
     model = make_model(cfg, dm.metadata)
 
     # 热启动只复制模型权重，适用于基于已有模型初始化新任务。

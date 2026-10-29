@@ -61,13 +61,13 @@ def load_deps():
         ) from exc
     from common import load_model, make_model
     from data.dvm import load_metadata
-    from data.dvm_bag import DVMBagDataset, collate_bags
+    from data.tipbag_data import TIPBagDataset, collate_bags
 
     return {
         "torch": torch,
         "yaml": yaml,
         "DataLoader": DataLoader,
-        "DVMBagDataset": DVMBagDataset,
+        "TIPBagDataset": TIPBagDataset,
         "collate_bags": collate_bags,
         "load_metadata": load_metadata,
         "load_model": load_model,
@@ -100,7 +100,7 @@ def encode(model, dataset, deps, device, limit, batch_size, workers, torch, with
             img.append(torch.cat([zi, f.mean((2, 3))], dim=1).float().cpu().numpy())
             if with_table:
                 # 只按天然缺失遮挡：该数据集没有天然缺失时等价于完整表格，
-                # 这与 ITC 分支的训练条件一致（models/tip.py:75 用 natural，不用 missing）。
+                # 这与 ITC 分支的训练条件一致（models/tipbag.py:75 用 natural，不用 missing）。
                 nat = batch["natural"].to(device)
                 values = batch["target"].to(device).clone()
                 values[nat] = 0
@@ -189,7 +189,7 @@ def main():
         ("train", args.train_split, args.train_limit),
         ("test", args.test_split, args.test_limit),
     ):
-        ds = deps["DVMBagDataset"](cfg, split, evaluation=True)
+        ds = deps["TIPBagDataset"](cfg, split, evaluation=True)
         sides[tag] = encode(
             model, ds, deps, device, limit, args.batch_size, args.workers, torch, args.with_table
         )
@@ -202,7 +202,7 @@ def main():
             ("train", args.train_split, args.train_limit),
             ("test", args.test_split, args.test_limit),
         ):
-            ds = deps["DVMBagDataset"](cfg, split, evaluation=True)
+            ds = deps["TIPBagDataset"](cfg, split, evaluation=True)
             enc = encode(
                 baseline, ds, deps, device, limit, args.batch_size, args.workers, torch, False
             )

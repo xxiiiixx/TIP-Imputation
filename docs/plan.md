@@ -54,12 +54,12 @@ DVM 分类在完整数据上已经饱和：去掉自监督预训练线性探针 
 | S0 | 复现锚点：现成 1:1 checkpoint 跑一次 σ=0.3 MCAR val | 不改代码（`evaluate.py` 有 CLI 覆盖） | RMSE 落在 0.3899 ± 0.02 | 2 分钟 | 复现不上 → 先查预处理产物与 split，不进下一步 |
 | S1 | 视角统计：同一记录内 `Predicted_viewpoint` 组合分布、字段 × 视角可见性先验表 | 新脚本 `tools/inspect_viewpoints.py`，只读 `Image_table` | 至少存在"某些字段只在某些视角可见"的结构 | 半天 | 视角几乎全是正面 → H2 死，删条件化，只做聚合与降噪 |
 | S2 | 损失形式：`multi_positive()` 表格侧平均（JointLH）→ 求和（SumMargLH），再加一档 LSEPair | `models/losses.py:16-27` | 三者同步骤下 RMSE 有序；求和不再抬高无关图 | 十几行 + 3 次短训 | 三者无差别 → 损失形式不重要，留最简 |
-| S3 | 三档 bag：只用首图 / 每步随机一张 / 全 bag | `data/dvm_bag.py` 加 `sample: first\|random\|all` | (iii) − (ii) 在至少一个 σ 上 > 0 | 3 × 短训 | (iii) − (ii) ≈ 0 → 多图只剩数据量，路线降级为数据增强 |
+| S3 | 三档 bag：只用首图 / 每步随机一张 / 全 bag | `data/tipbag_data.py` 加 `sample: first\|random\|all` | (iii) − (ii) 在至少一个 σ 上 > 0 | 3 × 短训 | (iii) − (ii) ≈ 0 → 多图只剩数据量，路线降级为数据增强 |
 | S4 | 两个对照：Rand1LH、等图像总数 | 同 S3 开关 + 采样权重 | bag 明显优于 Rand1LH 才算"会选图" | 2 × 短训 | 与 Rand1LH 持平 → 机制降级，主张改写 |
-| S5 | M1 无条件注意力 vs M0 均值 | `models/tip.py` 的 `bag()` | 某一 σ 上 RMSE 更好 | 1 × 短训 | 不更好 → 退回均值，注意力删掉 |
-| S6 | M2 表格条件化，**只对 S1 分出的"图像可提供字段"建**；同跑一档 FiLM 对照组 | 新增 `models/aggregator.py` + `tip.py` 接线 | 更好，且注意力权重与视角标签一致率高于随机；FiLM 明显更差才说明"选图"有信息 | 2 × 短训 | FiLM 与 M2 打平 → 选图无信息，H2 死 |
-| S7 | ITM bag 化：保留每图网格，让注意力决定哪个字段看哪张图 | `models/tip.py 的 bag()`（不再跨图平均）、`:45` ITM、`:47` MTR | 相对 S5/S6 有额外增益，且集中在"图像可提供字段" | 1 × 短训 + 显存上调 | 无额外增益 → 字段级建模不必要，S6 收尾 |
-| S8 | 逐字段重建：MTR 的 query 换成字段嵌入 | `models/tip.py:81-83` MTR 分支 | 逐字段增益集中在图像可见字段 | 1 × 短训 | 增益均匀 → 只是容量变大，撤掉 |
+| S5 | M1 无条件注意力 vs M0 均值 | `models/tipbag.py` 的 `bag()` | 某一 σ 上 RMSE 更好 | 1 × 短训 | 不更好 → 退回均值，注意力删掉 |
+| S6 | M2 表格条件化，**只对 S1 分出的"图像可提供字段"建**；同跑一档 FiLM 对照组 | 新增 `models/aggregator.py` + `models/tipbag.py` 接线 | 更好，且注意力权重与视角标签一致率高于随机；FiLM 明显更差才说明"选图"有信息 | 2 × 短训 | FiLM 与 M2 打平 → 选图无信息，H2 死 |
+| S7 | ITM bag 化：保留每图网格，让注意力决定哪个字段看哪张图 | `models/tipbag.py 的 bag()`（不再跨图平均）、`:45` ITM、`:47` MTR | 相对 S5/S6 有额外增益，且集中在"图像可提供字段" | 1 × 短训 + 显存上调 | 无额外增益 → 字段级建模不必要，S6 收尾 |
+| S8 | 逐字段重建：MTR 的 query 换成字段嵌入 | `models/tipbag.py:81-83` MTR 分支 | 逐字段增益集中在图像可见字段 | 1 × 短训 | 增益均匀 → 只是容量变大，撤掉 |
 | S9 | σ × ρ 网格 + 缺失机制（MCAR/MAR/MNAR/列缺失）+ CAD/Infarction | 配置 + `evaluate.py` | 主张可写宽 | 16 次评测 + 1 次跨数据集训练 | 只在 DVM 成立 → 限定单数据集 |
 | S10 | 通用性：UKBB 或 CAMELYON17 复现主结论 | `prepare.py` 换数据集 | 方向一致 | 1 次训练 | 只在 DVM 成立 → 限定单数据集 |
 
@@ -123,7 +123,7 @@ S3 之前必须先定比较口径：官方 1:1 是 batch 256、每 epoch 661 步
 - **多图的优势缩小但没消失**：first/mean 在最优 mtr 上是 **+11.7%**（0.2359 / 0.2113），itc_bag 上 **+11.6%**；20 epoch 时这两个数是 +47% / +41%。从 20 → 100 epoch 收缩最快（41% → 16%），100 之后稳定在 11–15%，**没有继续向零靠**。
 - **注意力仍然打平**：attn/mean = **−0.4%**（0.2104 vs 0.2113）。M1 在 10 倍训练量、不同种子的调度下仍无增益，这条可以定下来；要支撑"条件进聚合"必须走 S6/S7。
 - 两臂的 val/mtr 在达到最优后**回升**（mean 0.2113@181 → 0.2375@231；first 0.2359@225 → 0.2477@275），所以 plateau 之后是轻微过拟合/噪声，不是继续改善。早停 patience 50 应分别在 231 / 275 前后触发。
-- 口径：val 用干净表格、train 用 30% 替换过的表格（`models/tip.py:74`），val 的绝对值不能与 train 比，只能同 split 横向比；上表全部是 val。
+- 口径：val 用干净表格、train 用 30% 替换过的表格（`models/tipbag.py:74`），val 的绝对值不能与 train 比，只能同 split 横向比；上表全部是 val。
 - **归因仍未定**：all 每步约 930 张图、first 每步 256 张，等图像对照（first 多跑 3.6 倍步数）没跑，所以 +11.7% 里有多少来自"看得更多"仍未知。这是当前最大的解释漏洞，也是投稿最容易被问的一句。
 
 **S3 三臂的 test / paper 口径结果（σ=0.5，84,593 记录，`--mechanism paper`）** [已验证-实测]
@@ -203,8 +203,8 @@ S3 之前必须先定比较口径：官方 1:1 是 batch 256、每 epoch 661 步
 
 **评测粒度已与官方对齐（提交 `059d3ea`）** [已验证-代码]：`--images row` 删除，评测只剩"一条记录一个样本"，装几张图由 `--sample` 决定。三条要点：
 
-- **样本等价**：`--sample first` 时每袋只有 1 张图，且 `DVMBagDataset.rows[i][0]` 就是 manifest 里该记录的首行——与 `drop_duplicates("Adv_ID")` 保留的是同一张，官方 1:1 口径由此复现。
-- **前向等价**：`TIP.image(x)` 返回 `(projector_imaging(f.mean((2,3))), f)`；`TIP.bag()` 的均值分支在 `counts == 1` 时对同一批张量做 `index_add_` 再除以 1，`zbag/fbag` 与上面两个张量相同，所以 `predict_bag` 与 `TIP.forward` 输到同一个 `predictor_tabular`。差异只在浮点加法顺序（远小于 1e-6）。
+- **样本等价**：`--sample first` 时每袋只有 1 张图，且 `TIPBagDataset.rows[i][0]` 就是 manifest 里该记录的首行——与 `drop_duplicates("Adv_ID")` 保留的是同一张，官方 1:1 口径由此复现。
+- **前向等价**：`TIPBag.image(x)` 返回 `(projector_imaging(f.mean((2,3))), f)`；`TIPBag.bag()` 的均值分支在 `counts == 1` 时对同一批张量做 `index_add_` 再除以 1，`zbag/fbag` 与上面两个张量相同，所以 `predict_bag` 与 `TIPBag.forward` 输到同一个 `predictor_tabular`。差异只在浮点加法顺序（远小于 1e-6）。
 - **训练侧不等价**：`loss.image_aux_weight` 默认为 0.5，单图 bag 会多算一项图像级 ITC（等效 ITC 权重 1+β），所以"bag 单图"与官方 TIP 的训练目标不同——评测口径相同，不代表训练目标相同。要完全对齐就设 `image_aux_weight: 0`。
 
 ## 5 文献给出的硬约束

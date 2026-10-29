@@ -34,7 +34,7 @@
 | Factorized Transport | Etsy 商品检索，100 万 listing，约 10 个文本视图 + 6 个图像视图 | 一个 listing = 主图 + 辅图（n≈6） | 加权融合：主视图 α、辅视图均分 (1−α)/(n−1)，I*=Σ w_i I^(i)（§2 Lemma 2.2） | 商品交互（292,520 条，§3） | 笔记未覆盖（只记 rolling sampling 与融合权重） | 部分处理：权重建在「主视图语义主导」假设上，不来自内容 | 同架构单图 vs 多图 +3.19 R@500（§3.2）；α 未给数值、无敏感性分析 |
 | DVCCA | 双视图表示学习，noisy MNIST／XRMB | 一个样本 = 2 个视图（固定） | 不聚合（视图级共享 z；测试只用单视图，§3） | 无标签（无监督） | 两视图重建的变分下界 + 共享/私有分解（§2；笔记未给损失式） | 不处理：给定 z 后视图独立 | 共享/私有落成 M4；dropout 防共享分量塌成常数（§4.1） |
 | TGV | UK Biobank 心脏 MR + 临床属性，跨病人对比 | 一个病人 = 一次检查（单图） | 不聚合（单图） | 表格相似度构造的跨病人正对（条目 §D） | SimCLR 式（条目；笔记未给损失式） | 不处理：正对由表格相似度选，实例级不建相关 | 最接近的「用表格改配对」方案；必须写清「无联合嵌入空间」的界限 |
-| TIP | DVM-CAR 行级图-表预训练，分类 + 重建 | 一行 = 一张图（官方 drop_duplicates 丢掉其余图） | 单图，不聚合 | 行级 ITC + ITM + 表格重建（条目 §A） | 三项加权（`models/losses.py`、`models/tip.py:68-85`） | 不处理：bag 结构被丢掉，谈不上 | 我们改的基线；其 ITC 用 labels=arange，是一表一图的硬编码 |
+| TIP | DVM-CAR 行级图-表预训练，分类 + 重建 | 一行 = 一张图（官方 drop_duplicates 丢掉其余图） | 单图，不聚合 | 行级 ITC + ITM + 表格重建（条目 §A） | 三项加权（`models/losses.py`、`models/tipbag.py:68-85`） | 不处理：bag 结构被丢掉，谈不上 | 我们改的基线；其 ITC 用 labels=arange，是一表一图的硬编码 |
 | BiListing | Airbnb 多图 listing + 结构化字段，检索 | 一个 listing = 多图 + 一份字段 | 融合成单一表示（条目 §D） | 笔记未覆盖（条目只说「不训对比模型」） | 笔记未覆盖 | 不处理 | 单一向量表示在电商检索已是常规做法，支撑「一记录一向量」的目标 |
 | MMCL | 医学图-表对比 | 一条记录 = 一张图 | 单图 | 图-表配对（条目 §D） | 笔记未覆盖 | 不处理 | 一表一图的另一条证据，医学侧同样单图 |
 | MIVC | 电商多图商品 | 一个商品 = 多图 | 置换不变聚合（条目 §H） | 笔记未覆盖 | 笔记未覆盖 | 不处理 | 置换不变性在电商多图上有先例，bag 内顺序不能进模型 |
@@ -105,7 +105,7 @@
 | 多图只进训练信号、推理单图 | MaMA、TGV（跨病人正对）；Factorized Transport 不属此档（训练期 rolling 抽一张、索引期用全部视图） | 训练期图集 | 我们 S3 的「随机一张」支路就是这一类 |
 | 跨记录配对 | TGV | 由表格相似度连起来的两个病人 | 我们的 bag 内配对是「同记录」，与它正交 |
 
-五个格子的分界不是任务，而是「模型在哪一步看到第二个实例」：配对表、损失、聚合、索引。项目现在只用了第一格（`data/dvm_bag.py:68-97` 取全部图，但 `models/tip.py 的 bag()` 把它们平均成一个向量）。
+五个格子的分界不是任务，而是「模型在哪一步看到第二个实例」：配对表、损失、聚合、索引。项目现在只用了第一格（`data/tipbag_data.py:68-97` 取全部图，但 `models/tipbag.py 的 bag()` 把它们平均成一个向量）。
 
 四条推论：
 
@@ -118,7 +118,7 @@
 
 | 档 | 论文 | 具体形式 | 备注 |
 |---|---|---|---|
-| 平均（含固定加权） | ViTa、Deep Sets（mean 特例）、Factorized Transport（α 常数加权）、TIP 的 fbag 平均 | Stage II 前 mean pooling；ρ(Σφ(x))；索引期按常数 α 融合 | 我们当前的实参（`models/tip.py 的 bag()`）；Factorized 的权重不随记录变 |
+| 平均（含固定加权） | ViTa、Deep Sets（mean 特例）、Factorized Transport（α 常数加权）、TIP 的 fbag 平均 | Stage II 前 mean pooling；ρ(Σφ(x))；索引期按常数 α 融合 | 我们当前的实参（`models/tipbag.py 的 bag()`）；Factorized 的权重不随记录变 |
 | 注意力 | ABMIL、DSMIL、CLEVER、MCAT、TransMIL | 学实例权重后加权求和／max 分支 | 无条件是 M1；带条件是 M2 |
 | Transformer | TransMIL、EchoTab | 实例间或视图间交互后再聚合 | EchoTab 的 query 来自表格，属条件化 |
 | 条件化 | MCAT、EchoTab、HyperAdAgFormer、FiLM、DFPL | 表格／基因组／问题／原型进入权重或仿射 | 五篇里三篇的证据在医学影像（MCAT、EchoTab、HyperAdAgFormer）；DFPL 条目未说影像类型，FiLM 是 CLEVR 合成图 |
@@ -167,8 +167,8 @@
 
 | 可借鉴的做法 | 出处论文 | 落到我们代码/实验的哪里 | 依据强度 |
 |---|---|---|---|
-| 字段级 query 对 bag 内 patch 做 cross-attention | EchoTab §2.2 | 新增 `models/aggregator.py`，在 `models/tip.py 的 bag()` 的 `bag()` 之后接线（S6） | 已验证（原文） |
-| 重建只对「图像可提供」字段计损 | EchoTab §2.4、§3.4；E0 判据 | `tools/probe_modality_gap.py` 先筛字段（E0），再在 `models/tip.py:81-83` 的 MTR 分支加字段掩码（S8） | 推测（原文是医学字段，汽车字段要自己筛） |
+| 字段级 query 对 bag 内 patch 做 cross-attention | EchoTab §2.2 | 新增 `models/aggregator.py`，在 `models/tipbag.py 的 bag()` 的 `bag()` 之后接线（S6） | 已验证（原文） |
+| 重建只对「图像可提供」字段计损 | EchoTab §2.4、§3.4；E0 判据 | `tools/probe_modality_gap.py` 先筛字段（E0），再在 `models/tipbag.py:81-83` 的 MTR 分支加字段掩码（S8） | 推测（原文是医学字段，汽车字段要自己筛） |
 | 按字段方差归一化 MSE | EchoTab §2.4 式5 | `models/losses.py:52-54` 的 `reconstruction` 改归一化 | 已验证（原文） |
 | 不加负样本的重建路径作为对照组 | EchoTab §2.4 | 与 `models/losses.py:7-13` 的 ITC 并做「有／无对比项」消融（S6） | 推测 |
 | 加性调制聚合 token（条件只改聚合表示） | HyperAdAgFormer §3.3 式2–5 | `models/aggregator.py`（需新增）的可选分支（S6） | 已验证（原文） |
@@ -176,14 +176,14 @@
 | LSEPair 替代等权平均 | Multi-positive passages §3.2 式8、§5.1 表3 | `models/losses.py:16-27` 的 `multi_positive()` 加 `mode="lse"`（S2） | 已验证（原文） |
 | 保留 JointLH／等权求和作基线 | 同文 §3.2 式6 | `models/losses.py:16-27` 同处加 `mode="joint"`（S2 与 S4） | 已验证（原文） |
 | max 分支 + 关键实例锚定注意力 | DSMIL §3.2 式3–8 | `models/aggregator.py`（需新增）的注意力实现（S5） | 已验证（原文） |
-| 按 bag 内相关图比例选 max／mean | DSMIL §4.1／§4.2 | `tools/inspect_viewpoints.py:110-153`（`redundancy_stats()`，已在仓库）出比例，`data/dvm_bag.py:68-97` 出三档 bag（S3） | 推测（方向是原文，落到汽车数据要测） |
-| 多图作训练期正样本、推理单图 | MaMA §3.2、表5、表10 | `data/dvm_bag.py:68-97` 加 `sample: first/random/all` 开关（S3） | 已验证（原文） |
-| 对齐期表格随机掩码 m≈0.5–0.8 | MaMA 表8（m=0.8 涨 3.85 bACC） | `models/tip.py:74-75` 输入构造处加字段 drop（S2 附带） | 已验证（原文，医学） |
+| 按 bag 内相关图比例选 max／mean | DSMIL §4.1／§4.2 | `tools/inspect_viewpoints.py:110-153`（`redundancy_stats()`，已在仓库）出比例，`data/tipbag_data.py:68-97` 出三档 bag（S3） | 推测（方向是原文，落到汽车数据要测） |
+| 多图作训练期正样本、推理单图 | MaMA §3.2、表5、表10 | `data/tipbag_data.py:68-97` 加 `sample: first/random/all` 开关（S3） | 已验证（原文） |
+| 对齐期表格随机掩码 m≈0.5–0.8 | MaMA 表8（m=0.8 涨 3.85 bACC） | `models/tipbag.py:74-75` 输入构造处加字段 drop（S2 附带） | 已验证（原文，医学） |
 | 主／辅视图固定加权 + rolling sampling | Factorized Transport §2 | `models/aggregator.py`（需新增）的加权融合分支（S6；α 取值待验证） | 已验证（原文） |
-| 顺序置换对照（置换不变是硬要求） | Logit-Attention Divergence 条目；Deep Sets §B | `data/dvm_bag.py:68-97` 的 `__getitem__` 里对 `rows` 重排做对照（S4；对我们数据的影响待验证） | 已验证（条目） |
-| 表格私有分支只在训练期重建 | DVCCA §3、§4.1 | `models/tip.py:81-83` 的 MTR 分支旁挂私有头；私有表格编码器需新增 `models/blocks.py` 的类 | 推测 |
-| 表格掩码比例在我们数据上的最优值 | MaMA 表8、表10 | `models/tip.py:74-75` 的字段 drop 比例做小扫（S2 附带） | 待验证 |
-| 条件化聚合在 k≤4 时是否仍优于平均池化 | §2.2／§2.3 的空格 + ViTa 无消融 | 对照组落在 `models/tip.py 的 bag()` 的 `bag()` 两档聚合；条件化分支需新增 `models/aggregator.py`（S5／S6） | 待验证 |
+| 顺序置换对照（置换不变是硬要求） | Logit-Attention Divergence 条目；Deep Sets §B | `data/tipbag_data.py:68-97` 的 `__getitem__` 里对 `rows` 重排做对照（S4；对我们数据的影响待验证） | 已验证（条目） |
+| 表格私有分支只在训练期重建 | DVCCA §3、§4.1 | `models/tipbag.py:81-83` 的 MTR 分支旁挂私有头；私有表格编码器需新增 `models/blocks.py` 的类 | 推测 |
+| 表格掩码比例在我们数据上的最优值 | MaMA 表8、表10 | `models/tipbag.py:74-75` 的字段 drop 比例做小扫（S2 附带） | 待验证 |
+| 条件化聚合在 k≤4 时是否仍优于平均池化 | §2.2／§2.3 的空格 + ViTa 无消融 | 对照组落在 `models/tipbag.py 的 bag()` 的 `bag()` 两档聚合；条件化分支需新增 `models/aggregator.py`（S5／S6） | 待验证 |
 
 「依据强度」三档的用法：**已验证（原文）** 指笔记里有条款、式号或数字支撑；**推测** 指机制从原文可推、但原文没在同类数据上演示；**待验证** 指结论要我们自己实验才能定，不能写进正文主张。
 
@@ -208,7 +208,7 @@
 - **双向 argmax 过滤（DisNCL）**：在 bag:1 设定下每行最多留一张图，会把「两张图都相关」的情形削掉，正好吃掉 S3 想测的增益。
 - **逐维特征 max**：笔记里没有文献支撑，属自造变体，审稿人会追问依据。
 - **四种绕法**（挑代表、假装全相关求和平均、删掉不像的、要求每项压过负样本）：B 笔记 §6 已点名，都是把一个字段级问题压成标量，正文不得使用。
-- **单图 bag（TIP 2407.07582 原设定）**：是我们对照的起点，不是借鉴对象；它的行级 ITC+ITM+重建只作为 `models/tip.py` 的基线。
+- **单图 bag（TIP 2407.07582 原设定）**：是我们对照的起点，不是借鉴对象；它的行级 ITC+ITM+重建只作为 `models/tipbag.py` 的基线。
 
 五条的共同点：都会把「字段级相关性」压成一个标量或一次硬选择。S2 要做的正是别压——让损失看到「这行表格的这几个字段与这张图有关，其余无关」，而不是给整袋一个好坏。
 

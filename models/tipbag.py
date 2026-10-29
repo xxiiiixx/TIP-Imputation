@@ -24,7 +24,7 @@ def _segment_softmax(scores, owner, b):
     return w / denom[owner].clamp_min(1e-12)
 
 
-class TIP(pl.LightningModule):
+class TIPBag(pl.LightningModule):
     """TIP 三损失预训练。
 
     cfg 来自 YAML，metadata 来自预处理；类别数从训练词典读取，不硬编码。
@@ -101,7 +101,7 @@ class TIP(pl.LightningModule):
     def predict_bag(self, images, mask, values, missing):
         """评测前向：一条记录一次，n 张图池化后再重建。
 
-        比 `TIP.forward` 多一个 `mask`：`images [B,n,3,H,W]`，`mask [B,n]` 标记哪几格
+        比 `TIPBag.forward` 多一个 `mask`：`images [B,n,3,H,W]`，`mask [B,n]` 标记哪几格
         是真实图像。评测必须走这条路径，否则多图只在训练期存在、评测只剩一张图。"""
         _, f, _, _ = self.bag(images, mask)
         t = self.encoder_tabular(values, missing, missing)

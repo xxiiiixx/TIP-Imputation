@@ -25,10 +25,10 @@ from .dvm import (
     tabular_inputs,
     train_marginals,
 )
-from bag_eval import sample_mode
+from tipbag_eval import sample_mode
 
 
-class DVMBagDataset(Dataset):
+class TIPBagDataset(Dataset):
     """一条记录 = 一个样本；返回 [n,3,H,W] 图像、[17] 表格与 n。
 
     同一记录的各行表格特征相同，因此只用第一行构造表格输入，避免重复采样掩码。
@@ -138,7 +138,7 @@ def collate_bags(items):
     return out
 
 
-class DVMBagDataModule(pl.LightningDataModule):
+class TIPBagDataModule(pl.LightningDataModule):
     """一条记录一个样本，按记录数分批；不再需要组批采样器。"""
 
     def __init__(self, cfg):
@@ -147,8 +147,8 @@ class DVMBagDataModule(pl.LightningDataModule):
         self.metadata = load_metadata(cfg["data"]["root"])
 
     def setup(self, stage=None):
-        self.train_data = DVMBagDataset(self.cfg, "train", training=True)
-        self.val_data = DVMBagDataset(self.cfg, "val")
+        self.train_data = TIPBagDataset(self.cfg, "train", training=True)
+        self.val_data = TIPBagDataset(self.cfg, "val")
         assert len(self.train_data) >= 2 and len(self.val_data) >= 2
         train_ids, val_ids = set(self.train_data.records), set(self.val_data.records)
         assert train_ids.isdisjoint(val_ids), "同一记录的多张图跨 train/val，会泄漏"
