@@ -112,7 +112,7 @@ def main():
 
     trainer = pl.Trainer(
         **cfg["trainer"],
-        logger=CSVLogger(out, name="metrics"),
+        logger=CSVLogger(out, name="metrics", version=""),
         callbacks=callbacks,
     )
 

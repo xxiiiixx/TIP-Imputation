@@ -25,7 +25,7 @@ python train.py --config configs/dvm.yaml
 
 一条记录一个样本：袋里装几张由 `data.sample` 决定（`all` 全装、`first` 只装首图、`random` 每步随机一张）。`first` 与单图基线是同一份配置的同一个记录集，可直接对照。
 
-输出目录由顶层 `output` 指定，产物为 `config.yaml`、`metadata.json`、`metrics/version_0/metrics.csv`、`checkpoints/best.ckpt`、`last.ckpt` 和 `profile.json`。
+输出目录由顶层 `output` 指定，产物为 `config.yaml`、`metadata.json`、`metrics/metrics.csv`、`checkpoints/best.ckpt`、`last.ckpt` 和 `profile.json`。
 
 ## 3. 两个评测参照
 
