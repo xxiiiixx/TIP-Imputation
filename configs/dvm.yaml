@@ -6,7 +6,7 @@ base: base.yaml
 output: /backup01/caiwang/DVM/runs/tip_bag_v1
 
 data:
-  root: /backup01/caiwang/DVM/dvm_multi_v1       # 由本文件的 prepare 段生成
+  root: /backup01/caiwang/TIP/DVM/data/dvm_multi_v1       # 由本文件的 prepare 段生成
   batch_size: 256                  # 按记录数分批：256 条记录 × 平均 3.6 张 ≈ 930 张图/步
                                    # 取 256 是为了和官方 1:1 的 batch 256 对齐 ITM 负样本池
   sample: all                      # all | first | random，S3 三档对照的开关

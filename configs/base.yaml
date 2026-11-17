@@ -12,7 +12,7 @@ early_stopping:
   min_delta: 0.0001                # 早停要求绝对下降超过该值
 
 data:
-  image_root: /backup01/caiwang/DVM/resized_DVM
+  image_root: /backup01/caiwang/TIP/DVM/data/resized_DVM
   image_size: 128
   image_format: jpg                # npy / jpg / auto：auto 优先 .npy，缺失读同名 .jpg；jpg 完全不碰 .npy
   num_workers: 10
@@ -32,7 +32,7 @@ data:
   sample: first                    # 装几张图（all|first|random）；first 即官方一图一表口径
 
 prepare:
-  raw_root: /backup01/caiwang/DVM
+  raw_root: /backup01/caiwang/TIP/DVM/data
   minimum_model_count: 100         # 按记录数筛选车型，与官方口径一致
   test_fraction: 0.5
   val_fraction_of_remainder: 0.2
