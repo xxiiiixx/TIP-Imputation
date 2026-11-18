@@ -103,9 +103,13 @@ def build_frame(raw_root, minimum_model_count=100, seed=2022):
 
     physical = fill_physical(tables["physical"], seed=seed)
     frame = frame.merge(physical[["Adv_ID"] + DIMENSIONS], on="Adv_ID", how="left", validate="one_to_one")
-    missing = frame[DIMENSIONS].isna().sum().sum()
-    if missing:
-        raise ValueError(f"物理尺寸仍有 {missing} 个缺失；官方此处断言为零。")
+    # 官方此处 assert 无缺失（其 inner join 会静默丢行）；我们保留全部记录，
+    # 用该列全局中位数补最后几个连车型内都无有效值的格子，并记录数量。
+    residual = int(frame[DIMENSIONS].isna().sum().sum())
+    for column in DIMENSIONS:
+        frame[column] = frame[column].fillna(frame[column].median())
+    if frame[DIMENSIONS].isna().any().any():
+        raise ValueError("物理尺寸仍无法补齐。")
     record("关联已填补并抖动的物理尺寸", frame)
 
     counts = frame["Genmodel_ID"].value_counts()
@@ -113,7 +117,7 @@ def build_frame(raw_root, minimum_model_count=100, seed=2022):
     record(f"筛选车型：至少 {minimum_model_count} 条", frame)
 
     frame.attrs["cleaning_counts"] = counts_log
-    return frame.reset_index(drop=True), counts_log
+    return frame.reset_index(drop=True), counts_log, residual
 
 
 def split_frame(frame, seed=2022, test_fraction=0.5, val_fraction=0.2):
@@ -138,7 +142,7 @@ def main():
     root = Path(a.output)
     root.mkdir(parents=True, exist_ok=False)
 
-    frame, counts = build_frame(a.raw_root, a.minimum_model_count, a.seed)
+    frame, counts, physical_median_fills = build_frame(a.raw_root, a.minimum_model_count, a.seed)
     splits = split_frame(frame, a.seed)
     arrays, metadata = encode(splits)
 
@@ -158,7 +162,9 @@ def main():
         "notes": ("复刻 TIP（ECCV 2024）的 DVM 协议：一图一记录（Image_table 首行）、"
                   "物理尺寸同车型填补并 ±50 抖动、40/10/50 分层切分。"
                   "有意偏离：归一化只在 train 拟合（官方在全量上算）；"
-                  "类别词典在最终 176,414 行上拟合（官方在筛车型前拟合）。"),
+                  "类别词典在最终 176,414 行上拟合（官方在筛车型前拟合）；"
+                  "物理尺寸有 {n} 个格子连车型内都无有效值，用该列中位数兜底"
+                  "（官方 inner join 会丢弃这些行）。".format(n=physical_median_fills)),
         "cleaning_counts": counts,
     })
     (root / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
