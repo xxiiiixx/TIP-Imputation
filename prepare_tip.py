@@ -41,7 +41,11 @@ def _strip(frame):
 
 
 def fill_physical(physical, seed=2022, jitter=50):
-    """同车型其他条目的首个有效值填补，再逐值加 ±jitter 抖动。"""
+    """同车型其他条目的首个有效值填补，再逐值加 ±jitter 抖动。
+
+    官方用 `apply(axis=1)` 逐行回查整张表，是 O(N²)；这里先按车型聚合出
+    "首个有效值"，再 map 回去，结果等价但只需一遍扫描。
+    """
     frame = _strip(physical).rename(columns={"Genmodel_ID": "Genmodel_ID"})
     for model, values in PHYSICAL_MANUAL.items():
         for column, value in values.items():
@@ -49,19 +53,14 @@ def fill_physical(physical, seed=2022, jitter=50):
 
     for column in DIMENSIONS:
         numeric = pd.to_numeric(frame[column], errors="coerce")
-        frame[column] = numeric
+        frame[column] = numeric.where(numeric > 0)
 
-    def fill(row):
-        for column in DIMENSIONS:
-            value = row[column]
-            if pd.isna(value) or value == 0:
-                others = frame.loc[frame["Genmodel_ID"] == row["Genmodel_ID"], column]
-                others = others[(others > 0) & others.notna()]
-                if len(others):
-                    row[column] = others.iloc[0]
-        return row
+    for column in DIMENSIONS:
+        first = (frame.loc[frame[column].notna()]
+                      .drop_duplicates("Genmodel_ID")
+                      .set_index("Genmodel_ID")[column])
+        frame[column] = frame[column].fillna(frame["Genmodel_ID"].map(first))
 
-    frame = frame.apply(fill, axis=1)
     rng = np.random.default_rng(seed)
     for column in DIMENSIONS:
         frame[column] = frame[column] + rng.integers(-jitter, jitter + 1, size=len(frame))
