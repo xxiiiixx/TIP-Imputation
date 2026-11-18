@@ -1,29 +1,29 @@
 # 文档索引
 
-一句话：把图像-表格预训练的样本定义从「一条记录一张图」改成「一条记录一袋图」，主指标是 DVM-CAR 的缺失值重建 RMSE。
+一句话：在 TIP（ECCV 2024，图像-表格预训练）的基础上，研究**用训练集的图像库做检索来补全表格缺失值**。
 
-研究材料在分支 `research/one-table-multi-image` 上，`main` 不新增提交。数字后面的 `[已验]` 表示读过代码、跑过脚本或抄自论文；`[待测]` 表示还要上服务器。
+现役分支 `research/retrieval-gallery`。多图实验在 `research/one-table-multi-image`，其数据、run 与评测已归档到服务器 `DVM/archive/`。
 
-## 本文五份（按顺序读）
+## 仓库内
 
 | 文件 | 回答什么 |
 |---|---|
-| [problem.md](<problem.md>) | 问题是什么、数据长什么样、空白在哪、三个最近邻居、不能主张的四句话 |
-| [method.md](<method.md>) | 样本怎么定义、机制 M0–M4、目标函数、诊断探针、风险 |
-| [matrix.md](<matrix.md>) | 文献矩阵：这篇做了什么、能不能搬、搬到哪一行代码 |
-| [plan.md](<plan.md>) | 现在的位置、主表口径、三个假设、步骤表、中止点、已有结果 |
-| [results.md](<results.md>) | 实验数据：四行主表、字段级降幅、与训练日志的矛盾、待跑清单 |
+| [CODE_GUIDE.md](CODE_GUIDE.md) | 代码结构与模块职责 |
+| [EXPERIMENTS.md](EXPERIMENTS.md) | 预处理、训练、评测的命令顺序；论文口径与指标读法 |
+| [TIP_differences.md](TIP_differences.md) | 与官方 TIP 的计算逻辑对照、数据协议 `dvm_tip_official`、有意保留的差异 |
+
+## 服务器上（研究笔记）
+
+`/backup01/caiwang/TIP/docs/`
+
+| 文件 | 回答什么 |
+|---|---|
+| `plan.md` | 现役计划：检索式补全的设定、里程碑、中止点 |
+| `problem.md` | 问题、数据长什么样、空白在哪 |
+| `archive/` | 旧的多图路线：`plan.md` `method.md` `results.md` `matrix.md` |
 
 ## 现在到哪了
 
-- 代码：一条记录一个 bag，`TIPBag` 是唯一模型；`data.sample: first` + 单图产物就是官方一图一表口径。
-- 已跑：S1 视角统计；三档 20 epoch 对照与补全 RMSE；三臂 500 epoch 长跑进行中。
-- 未跑：S2 损失形式、S4 等图像对照、S6 条件化聚合、S9 网格、S10 第二数据集。
-
-## 上游原文件（非本文产出，保留备查）
-
-| 文件 | 内容 |
-|---|---|
-| [CODE_GUIDE.md](<CODE_GUIDE.md>) | 原仓库代码结构与模块职责 |
-| [EXPERIMENTS.md](<EXPERIMENTS.md>) | 跑法：预处理、训练、评测的命令顺序（单图口径用 `--sample first`） |
-| [TIP_differences.md](<TIP_differences.md>) | 与官方 TIP（`87c1908`）的计算逻辑对照、有意保留的差异、数据协议 `raw_complete_case_train_only_v3` |
+- 数据：`dvm_tip` 已建成，清洗各阶段计数与 TIP 官方 notebook 逐项一致。
+- 训练：TIP 复现（`runs/tip_repro`）进行中，按 `val/mtr` 早停。
+- 待做：RVM 掩码、论文口径指标、Mean 基线 sanity check、gallery 索引。

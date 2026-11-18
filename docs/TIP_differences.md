@@ -13,28 +13,32 @@
 | ITC | 归一化投影、双向 CE 各 0.5、温度 0.1；`labels = arange` | `utils/clip_loss.py` |
 | ITM | B 正对 + 2B 困难负对，按批内相似度采样 | `models/Tips/TipModel3Loss.py` |
 | MTR | 全局类别 softmax 的 `-log(p+1e-8)`、数值 MSE，两类分别归约再平均 | `utils/reconstruct_loss.py` |
-| 总损失 | 三项算术平均 | `TipModel3Loss.py` |
+| 总损失 | 三项算术平均（各 1/3） | `TipModel3Loss.py` |
 | 优化 | Adam 3e-4、wd=1.5e-6、10 epoch warmup、cosine 到训练上限 | `config_dvm_TIP.yaml`、`utils/utils.py` |
 | 验证 | 用干净表格（非 30% 替换版） | 官方 `original_im` / `original_tab` |
 
 对应文件：`models/tipbag.py`、`models/blocks.py`、`models/losses.py`、`data/dvm.py`。
 
+## 数据协议
+
+现役 `dvm_tip`（`prepare_tip.py`，协议名 `dvm_tip_official`）逐条复刻官方 `data/create_dvm_dataset.ipynb`：先 merge 图像再全表 dropna、一图一记录取 `Image_table.csv` 首行、物理尺寸用同车型首个有效值填补后 ±50 抖动（seed 2022）、40/10/50 分层切分。清洗各阶段计数与官方一致：224,724 → 209,035 → 184,562 → 183,825 → 176,414；切分 70,565 / 17,642 / 88,207。
+
+旧的多图协议（`dvm_multi_v1`）与完整样本协议（`dvm_complete_v3`）已归档到服务器 `DVM/archive/`，不再用于对齐论文。
+
 ## 有意保留的差异
 
 | 项目 | 当前实现与理由 | 影响 |
 |---|---|---|
-| 样本粒度 | **一条记录一个样本**：一行表格 + 该记录 1..k_max 张图装袋，表格在 batch 里只出现一次（官方逐行 1:1） | ITC 的负样本是记录不是图；`data.sample: first` 时与官方逐位等价 |
-| 选图 | 首图必留（正是官方 `drop_duplicates("Adv_ID")` 会留的那张）+ 从 `Predicted_viewpoint` 非空的行里随机补到 `k_max` | 记录集合与单图基线逐条一致，唯一变量是留几张 |
-| 工程 | 单 YAML（`base.yaml` 深合并）、CSVLogger、单设备；删除 Hydra/WandB 与其他数据集入口 | 批内负对范围由单设备 batch 决定 |
+| 归一化 | 词表与均值/标准差**只在 train 拟合**；官方在筛车型前的全量 184,562 行上算 z-score（含 val/test） | 有系统性偏差；我们不复刻这个泄漏，正文需说明 |
+| 类别词典 | 在最终 176,414 行上拟合；官方在筛车型前拟合 | 无 OOV，维度一致；不影响指标 |
+| 物理尺寸 | 复刻官方的同车型填补 + ±50 抖动；仍有 271 个格子连车型内都无有效值，用列中位数兜底（官方 inner join 会静默丢行） | 保留全部记录，计数与官方一致 |
+| 类别数 | **286**（按代码计数；论文正文写 283） | 不影响连续字段 RMSE |
+| 选模 | 按 `val/mtr` 存 best、早停 patience 50；官方固定 500 epoch | 实际轮数不同，最优点的选择方式不同 |
+| 划分成员 | 同样的 40/10/50 分层与 seed，但 sklearn 的 tie-break 可能让成员与官方不完全相同 | 计数一致；逐条成员未必一致 |
 | 随机采样 | NumPy 无放回字段采样；负采样按向量化 multinomial 整批抽 | 分布与数量相同，随机数消费顺序不同 |
 | 空 Mask | 某类型无监督单元时该类型损失记 0 | 避免空集合除零，非空归约与官方一致 |
-| 选模 | 按 `val/mtr` 存 best、早停 patience 50，保留 last | 实际轮数取决于验证重建曲线，上限 500 |
-| 数据统计 | 词表、均值、样本标准差只在 train 拟合 | 隔离验证/测试信息，OOV 单独计数 |
-| 完整样本 | 关联四个尺寸后删除任一输入字段缺失的广告，再按车型样本量筛选 | 改变样本与车型分布；目标值仍来自原始观测 |
-| 四个尺寸 | 不按车型预填、不加抖动 | 不把人为尺寸当成填补真值 |
-| 划分 | 保留 40/10/50 车型分层，第二次分层标签按打乱后的 ID 对齐；**同一 `Adv_ID` 的所有图进同一 split** | 修正官方 notebook 的顺序错配，同时避免跨 split 泄漏 |
-| 图像读取 | 默认直接解码同名 JPG（`data.image_format: jpg`）；`npy` 为可选加速 | 每张 npy 约 270 KB、61 万张约 162 GB，磁盘紧张时不转 |
-| 类别数 | 文件层面记 283（论文原文口径），本地未单独数过 | 影响类别解码基数，不影响连续字段 RMSE |
-| 缺失机制 | 多一个 `--mechanism paper`：类别字段整列遮、连续字段按 σ 逐单元遮 | 只有这个口径能对上论文 Table 2 的 0.3899 / 0.4651 / 0.5055 |
+| 工程 | 单 YAML（`base.yaml` 深合并）、CSVLogger、单设备；删除 Hydra/WandB 与其他数据集入口 | 批内负对范围由单设备 batch 决定 |
+| 图像读取 | 默认直接解码同名 JPG（`data.image_format: jpg`）；`npy` 为可选加速 | 每张 npy 约 270 KB，磁盘紧张时不转 |
+| 缺失机制 | `mcar` 即官方的 RVM（逐 cell 无放回）；另有自定义 `paper` 口径，仅历史结果使用 | 与论文对比必须用 `mcar` |
 
-数据协议名称 `raw_complete_case_train_only_v3_multi`。划分允许同一车型出现在不同 split，属样本级泛化评测；历史源码与数据处理修订见 Git 历史。
+评测口径：论文报的是 13 个连续字段各自在被遮单元上的 MSE 取平均后开方（`sqrt(mean(MSE))`）；`metrics.json` 里的 `numerical_macro_standardized` 是 `mean(sqrt(MSE))`，两者不等，对外不要混用。
