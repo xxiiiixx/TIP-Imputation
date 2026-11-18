@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-from prepare import encode, read_tables
+from prepare import encode, image_relative, read_tables
 from data.dvm import CATEGORICAL
 
 DIMENSIONS = ["Wheelbase", "Length", "Width", "Height"]
@@ -151,8 +151,10 @@ def main():
         values, observed = arrays[name]
         np.save(root / f"{name}_values.npy", values)
         np.save(root / f"{name}_observed.npy", observed)
-        part.assign(sample_id=part["Adv_ID"].astype(str))[
-            ["sample_id", "Adv_ID", "Image_name", "Predicted_viewpoint", "Genmodel_ID"]
+        part.assign(sample_id=part["Adv_ID"].astype(str),
+                    image_npy=part["Image_name"].map(image_relative)
+                    ).rename(columns={"Adv_ID": "adv_id"})[
+            ["sample_id", "adv_id", "Image_name", "image_npy", "Predicted_viewpoint", "Genmodel_ID"]
         ].to_csv(root / f"{name}_manifest.csv", index=False)
         print(f"{name}: {len(part)} 条记录")
 
