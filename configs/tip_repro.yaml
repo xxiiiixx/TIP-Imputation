@@ -1,0 +1,16 @@
+# TIP 论文协议复现：dvm_tip 一图一表，单图输入，均值池化。
+# 与 dvm.yaml 的区别只在数据根、单图设定与输出目录；网络与损失保持 base.yaml 的定义。
+base: base.yaml
+
+output: /backup01/caiwang/TIP/DVM/runs/tip_repro
+
+data:
+  root: /backup01/caiwang/TIP/DVM/data/dvm_tip
+  batch_size: 256
+  sample: first                    # 一图一记录，first 即该记录唯一的那张
+
+model:
+  aggregate: mean                  # 单图无语义上的池化，等价于 TIP 的单图输入
+
+loss:
+  image_aux_weight: 0.0            # 图像级多正样本项只对多图有意义
