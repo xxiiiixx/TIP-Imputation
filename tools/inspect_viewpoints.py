@@ -15,7 +15,7 @@ pool 与 bag 必须分开报：前者说数据里有几张，后者说模型实�
 用法（在仓库根目录）：
 
     python tools/inspect_viewpoints.py --config configs/dvm.yaml \
-        --json /backup01/caiwang/DVM/s1_viewpoints.json
+        --json /backup01/caiwang/TIP/reports/s1_viewpoints.json
 
     # 只看视角结构，跳过读图（更快）
     python tools/inspect_viewpoints.py --mode viewpoints

@@ -8,8 +8,8 @@
 
 用法（在能读到原始表的机器上跑，训练环境即可）：
 
-    python tools/count_images_per_record.py --raw-root /backup01/caiwang/DVM
-    python tools/count_images_per_record.py --raw-root /backup01/caiwang/DVM --json p0_1.json
+    python tools/count_images_per_record.py --raw-root /backup01/caiwang/TIP/DVM/data
+    python tools/count_images_per_record.py --raw-root /backup01/caiwang/TIP/DVM/data --json p0_1.json
 
 判据（与 docs/plan/roadmap.md §5 一致）：
     筛选后均值 >= 2 且「>= 2 张图」的记录占比 >= 20% → 继续；

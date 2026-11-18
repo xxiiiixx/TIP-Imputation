@@ -30,18 +30,21 @@ python train.py --config configs/dvm.yaml
 ## 3. 两个评测参照
 
 ```bash
+# 数据根；下面的路径都相对它
+R=/backup01/caiwang/TIP/DVM
+
 # 常数基线：数值用训练集均值、类别用训练集众数，不读 checkpoint
 python evaluate.py --config configs/dvm.yaml --experiment mean
 
 # 模型直接重建（我们的默认口径：50% MCAR，遮全部 17 个字段）
 python evaluate.py --config configs/dvm.yaml --experiment tip_direct \
-    --checkpoint $R/s5_allmean_500e/checkpoints/best.ckpt --split val \
-    --output $R/eval/mean_500e_mcar05
+    --checkpoint $R/runs/bag_mean/checkpoints/best.ckpt --split val \
+    --output $R/results/val/<实验名>
 
 # 论文 Table 2 的口径：类别字段整列遮、连续字段按 σ 遮、只评连续字段
 python evaluate.py --config configs/dvm.yaml --experiment tip_direct \
-    --checkpoint $R/s5_allmean_500e/checkpoints/best.ckpt --split test \
-    --mechanism paper --mask-rate 0.5 --output $R/eval/mean_500e_paper05
+    --checkpoint $R/runs/bag_mean/checkpoints/best.ckpt --split test \
+    --mechanism paper --mask-rate 0.5 --output $R/results/test/<实验名>
 ```
 
 `mean` 不读 checkpoint，统计量严格来自 train split 且按记录去重；`tip_direct` 读 checkpoint（`--checkpoint` 优先于 YAML 的 `experiments.pretrained_checkpoint`）。两者共用同一份固定评测 Mask，因此结果可直接对照。

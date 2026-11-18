@@ -32,7 +32,7 @@ if str(REPO_ROOT) not in sys.path:
 def parse():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--config", default="configs/dvm.yaml")
-    p.add_argument("--checkpoint", required=True, help="预训练权重（如 runs/tip_complete_v3/checkpoints/best.ckpt）")
+    p.add_argument("--checkpoint", required=True, help="预训练权重（如 runs/tip_v3/checkpoints/best.ckpt）")
     p.add_argument("--train-split", default="train")
     p.add_argument("--test-split", default="test")
     p.add_argument("--train-limit", type=int, default=40000, help="训练集编码上限，0 表示全部")
