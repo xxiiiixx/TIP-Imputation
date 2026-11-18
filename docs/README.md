@@ -20,7 +20,6 @@
 |---|---|
 | `plan.md` | 现役计划：检索式补全的设定、里程碑、中止点 |
 | `problem.md` | 问题、数据长什么样、空白在哪 |
-| `archive/` | 旧的多图路线：`plan.md` `method.md` `results.md` `matrix.md` |
 
 ## 现在到哪了
 
