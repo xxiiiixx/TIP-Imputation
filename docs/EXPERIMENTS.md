@@ -69,6 +69,22 @@ python evaluate.py --config configs/tip_repro.yaml --experiment tip_direct \
 
 验证集用于确认流程，测试集用于报告。切换 split 时在命令里传 `--split test`，输出目录必须是新路径。更换评测 Mask 种子属于另一项评测设定，需单独记录。
 
-## 6. 中断恢复
+## 6. 检索库（gallery）
+
+```bash
+R=/backup01/caiwang/TIP/DVM
+python build_gallery.py --config configs/tip_repro.yaml \
+    --checkpoint $R/runs/tip_repro/checkpoints/best.ckpt --split train \
+    --batch-size 256 --num-workers 4 --output $R/gallery/dvm_tip_train
+```
+
+每条记录编码成 `feat_visual.npy`（ResNet 池化，2048 维）与 `feat_itc.npy`（对比投影，
+维度随 `model.projection_dim`）两份 fp16，外加 `sample_ids.npy` / `adv_ids.npy` /
+`genmodel.npy` 三个对齐标识和 `metadata.json`。产物不预归一化，检索端自己 L2 归一化。
+图像走评测预处理（只 resize），同一张图每次编码结果一致。输出目录必须不存在。
+
+`--limit N` 只编码前 N 条，用于冒烟测试。
+
+## 7. 中断恢复
 
 预训练中断后，在 YAML 的 `resume` 填 `last.ckpt`、把 `output` 改成新目录，再执行 `python train.py --config configs/tip_repro.yaml`。`resume` 与 `init_checkpoint` 只能设一个：前者恢复完整训练状态，后者只加载权重并重建优化器。
