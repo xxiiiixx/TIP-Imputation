@@ -41,4 +41,4 @@
 | 图像读取 | 默认直接解码同名 JPG（`data.image_format: jpg`）；`npy` 为可选加速 | 每张 npy 约 270 KB，磁盘紧张时不转 |
 | 缺失机制 | `mcar` 即官方的 RVM（逐 cell 无放回）；另有自定义 `paper` 口径，仅历史结果使用 | 与论文对比必须用 `mcar` |
 
-评测口径：论文报的是 13 个连续字段各自在被遮单元上的 MSE 取平均后开方（`sqrt(mean(MSE))`）；`metrics.json` 里的 `numerical_macro_standardized` 是 `mean(sqrt(MSE))`，两者不等，对外不要混用。
+评测口径：论文报的是 13 个连续字段各自在被遮单元上的 MSE 取平均后开方（`sqrt(mean(MSE))`），对应 `metrics.json` 的 `numerical_paper_standardized`，可直接与论文表格对比；`numerical_macro_standardized` 是 `mean(sqrt(MSE))`，恒小于论文口径，不要混用。

@@ -69,4 +69,4 @@ python evaluate.py --config configs/dvm.yaml --experiment tip_direct \
 ## 输出
 
 - 训练：`config.yaml`、`metadata.json`、`metrics/metrics.csv`、`checkpoints/best.ckpt` 与 `last.ckpt`、`profile.json`。best 与早停都看 `val/mtr`。
-- 评测：`metrics.json`、`predictions.npz`、`config.yaml`。数值报原单位 MAE/RMSE 与标准化宏平均 `numerical_macro_standardized`，类别单独报 Accuracy/Macro-F1，两者不合成跨量纲指标。
+- 评测：`metrics.json`、`predictions.npz`、`config.yaml`。数值报原单位 MAE/RMSE，跨字段汇总报论文口径 `numerical_paper_standardized`（`sqrt(mean(MSE))`），类别单独报 Accuracy/Macro-F1，两者不合成跨量纲指标。

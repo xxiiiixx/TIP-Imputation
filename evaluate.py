@@ -53,6 +53,15 @@ def metrics(pred, truth, mask, meta):
         if mask[:, :nc].any()
         else None
     )
+    pooled = continuous_aggregates(
+        {n: r["standardized_rmse"] for n, r in result["numerical"].items() if r["n"]},
+        {n: r["n"] for n, r in result["numerical"].items() if r["n"]},
+    )
+    result["numerical_paper_standardized"] = (
+        {"standardized_rmse": pooled["paper"], "fields": pooled["fields"]}
+        if pooled["paper"] is not None
+        else None
+    )
     result["numerical_macro_standardized"] = (
         {
             k: float(np.mean([r[k] for r in result["numerical"].values() if r["n"]]))
@@ -60,10 +69,6 @@ def metrics(pred, truth, mask, meta):
         }
         if mask[:, nc:].any()
         else None
-    )
-    pooled = continuous_aggregates(
-        {n: r["standardized_rmse"] for n, r in result["numerical"].items() if r["n"]},
-        {n: r["n"] for n, r in result["numerical"].items() if r["n"]},
     )
     result["numerical_micro_pooled"] = (
         {"standardized_rmse": pooled["micro"], "n": pooled["n"], "fields": pooled["fields"]}

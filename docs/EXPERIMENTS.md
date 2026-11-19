@@ -55,12 +55,13 @@ python evaluate.py --config configs/tip_repro.yaml --experiment tip_direct \
 
 | 字段 | 含义 |
 |---|---|
+| `numerical_paper_standardized` | **论文口径**：13 个字段各自在被遮单元上算 MSE，取平均后开方（`sqrt(mean(MSE))`） |
 | `numerical_macro_standardized` | 13 个连续字段各自的标准化 RMSE 再取平均（`mean(sqrt(MSE))`） |
 | `numerical_micro_pooled` | 所有被遮连续单元合并后的 RMSE（`sqrt(总SSE/总N)`） |
 | `categorical_macro_over_fields` | 4 个类别字段 Acc / Macro-F1 的宏平均 |
 | `achieved_mask_rate` | 实际遮盖比例，用于确认 Mask 一致 |
 
-**论文口径是第三种**：13 个字段各自在被遮单元上算 MSE，取平均后开方（`sqrt(mean(MSE))`）。它介于上面两者之间，数值上接近池化口径（本数据上差 <0.001），但**不等于** `mean(sqrt(MSE))`——后者因为开方是凹函数，永远偏小。对外只报论文口径或池化口径，不要报 `numerical_macro_standardized`。
+对外**只报 `numerical_paper_standardized`**：它就是 TIP 论文表里的数，可以直接比。`numerical_macro_standardized` 因为开方是凹函数，恒小于论文口径，不能拿去和 0.4651 比。`numerical_micro_pooled` 是官方训练损失的汇总方式，字段单元数不平衡时与论文口径有出入，作为参考。
 
 `predictions.npz` 保存 `sample_ids`、`targets`、`mask` 与预测，任何口径都能从它重算。
 
