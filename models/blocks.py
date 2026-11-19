@@ -170,10 +170,14 @@ class MultimodalTransformerEncoder(nn.Module):
         self.norm = nn.LayerNorm(d)
         self.apply(init_weights)
 
-    def forward(self, x, image_features):
-        """网格展平为 h×w 个视觉 token；每层让表格 query 读取完整视觉空间信息。"""
+    def forward(self, x, image_features, extra=None):
+        """网格展平为 h×w 个视觉 token；每层让表格 query 读取完整视觉空间信息。
+
+        `extra [B,M,D]` 是额外证据 token（M6），接在视觉 token 之后一起作 key/value。"""
         image_features = image_features.flatten(2).transpose(1, 2)
         image_features = self.image_norm(self.image_proj(image_features))
+        if extra is not None:
+            image_features = torch.cat([image_features, extra], dim=1)
         for block in self.transformer_blocks:
             x = block(x, image_features)
         return self.norm(x)

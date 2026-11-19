@@ -14,6 +14,8 @@
 | 8 | `evaluate.py`、`tipbag_eval.py` | 统一 Mask 评测与 `mean` / `tip_direct` 两个参照；评测只有一种粒度（一条记录一个样本），`--sample first` 时就是官方一图一表口径 |
 | 9 | `build_gallery.py` | 把某个 split 的图编码成检索库：`--per-record first`（协议指定的一张）或 `all`（该广告的全部视角）；同时产出 `visual`（ResNet 池化 2048 维）与 `itc`（对比投影）两种表示，只读 checkpoint，不训练 |
 | 10 | `retrieve_impute.py` | 后处理检索补全：图像召回 → 可见字段重排 → 反距离加权融合，产出逐 k 的预测与指标 |
+| 11 | `build_neighbors.py`、`data/evidence_data.py`、`models/evidence.py` | M6 证据路线：缓存每条记录的邻居、把邻居编码成 token、残差式修正头（已暂停，见 `docs/plan.md`） |
+| 12 | `train_evidence.py`、`evaluate_evidence.py` | 证据模型的训练与评测；支持冻结/解冻融合层、邻居 dropout、cosine 退火 |
 
 `tools/inspect_data.py` 是 Notebook 复用的数据准备函数，`tools/inspect_viewpoints.py` 是视角结构的诊断脚本。模型与评测不依赖 Hydra、WandB 或注册表。
 
