@@ -93,6 +93,25 @@ python build_gallery.py --config configs/tip_repro.yaml \
 消融用）。全视角库把同车型召回从 0.955 拉低到 0.884，因为视觉相似度被拍摄视角主导
 （top-1 邻居 71% 同 `Predicted_viewpoint`）——详见服务器 `docs/plan.md`。
 
-## 7. 中断恢复
+## 7. 检索式补全（后处理）
+
+```bash
+R=/backup01/caiwang/TIP/DVM
+python retrieve_impute.py --config configs/tip_repro.yaml \
+    --checkpoint $R/runs/tip_repro/checkpoints/best.ckpt \
+    --gallery $R/gallery/dvm_tip_train --split test \
+    --recall 200 --ks 1 3 5 10 20 50 --output $R/results/retr_itc_mcar50
+```
+
+用 test 记录的图做 query，在 train 库里召回 top-`recall`，同一广告只留最高分那张，
+再**只在可见字段**（有真值且本次没被评测掩码遮住）上算距离重排，取前 k 反距离加权融合。
+`--signal visual` 换成长度 2048 的池化特征；默认 `itc`（128 维对比投影）。
+
+输出目录含 `metrics.json`（按 k 汇总）和逐 k 的 `predictions_k*.npz`，
+与 `evaluate.py` 的产物同样可以重算任何口径。
+
+半监督设定：融合权重若需要调，**在 val 上拟合、在 test 上报告**；直接拿 test 调参的数字不能进表。
+
+## 8. 中断恢复
 
 预训练中断后，在 YAML 的 `resume` 填 `last.ckpt`、把 `output` 改成新目录，再执行 `python train.py --config configs/tip_repro.yaml`。`resume` 与 `init_checkpoint` 只能设一个：前者恢复完整训练状态，后者只加载权重并重建优化器。
