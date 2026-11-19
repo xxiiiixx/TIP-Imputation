@@ -130,6 +130,15 @@ def per_field_distance(query, cand, visible, W):
     return num / den[:, None, :]
 
 
+def minmax_masked(x, keep):
+    """按 query 在候选维度上做 min-max 归一化，只统计保留的候选；被排除的保持 inf。"""
+    mask = keep if x.dim() == 2 else keep[:, :, None]
+    x = x.masked_fill(~mask, float("inf"))
+    lo = x.amin(dim=1, keepdim=True)
+    hi = x.amax(dim=1, keepdim=True)
+    return (x - lo) / (hi - lo).clamp_min(1e-6)
+
+
 def aggregate_field(values, weights, size=None):
     """[Q,k] 加权；size=None 时是加权均值（数值），否则是加权投票（类别）。"""
     if size is None:
@@ -149,6 +158,10 @@ def main():
     p.add_argument(
         "--order", choices=("table", "image"), default="table",
         help="候选排序依据：table=可见字段距离重排，image=沿用图像余弦顺序（不重排）",
+    )
+    p.add_argument(
+        "--fuse", type=float, default=None,
+        help="图像与表格距离的融合权重 λ：0=纯图像，1=纯表格；缺省即纯表格重排",
     )
     p.add_argument("--split", default="test")
     p.add_argument("--mask-rate", type=float, help="覆盖 evaluation.mask_rate")
@@ -230,12 +243,20 @@ def main():
         n = codes.shape[1]
         prior = torch.tril(torch.ones(n, n, dtype=torch.bool, device=device), -1)
         keep = ~((codes[:, :, None] == codes[:, None, :]) & prior).any(-1)
-        if a.order == "image":
+        if a.order == "image" and a.fuse is None:
             # 不重排：直接沿用图像余弦顺序，距离取 1−cos 以便走同一套加权。
             d_img = (1.0 - sim.gather(1, recall)).clamp_min(0.0)
             dist = d_img[:, :, None].expand(-1, -1, 17)
         else:
-            dist = per_field_distance(q_values[lo:hi], gal_values[recall], q_visible[lo:hi], W)
+            tab = per_field_distance(q_values[lo:hi], gal_values[recall], q_visible[lo:hi], W)
+            if a.fuse is None:
+                dist = tab
+            else:
+                # 两种距离量纲不同，先在每条 query 的候选内做 min-max 再线性融合。
+                d_img = (1.0 - sim.gather(1, recall)).clamp_min(0.0)
+                dist = a.fuse * minmax_masked(tab, keep) + (1 - a.fuse) * minmax_masked(
+                    d_img, keep
+                )[:, :, None]
         dist = dist.masked_fill(~keep[:, :, None], float("inf"))
         for f in fields:
             order = dist[..., f].argsort(dim=1)
@@ -275,6 +296,7 @@ def main():
                 "signal": a.signal,
                 "metric": a.metric,
                 "order": a.order,
+                "fuse": a.fuse,
                 "recall": a.recall,
                 "split": a.split,
                 "evaluation": cfg["evaluation"],
