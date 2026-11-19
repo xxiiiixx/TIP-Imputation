@@ -24,10 +24,10 @@ FEATURES = [
 ]
 
 
-def load(split, tip_run, ret_run, k=20):
+def load(split, tip_run, ret_run, k=20, neighbors_dir=None):
     tip = np.load(f"{R}/results/{tip_run}/predictions.npz")
     ret = np.load(f"{R}/results/{ret_run}/predictions_k{k}.npz")
-    nb = np.load(f"{R}/neighbors/{split}.npz")
+    nb = np.load(f"{neighbors_dir or f'{R}/neighbors'}/{split}.npz")
     return (
         tip["targets"], tip["mask"], tip["predictions"],
         ret["predictions"], nb["neighbors"][:, :k], nb["distances"][:, :k],
@@ -79,6 +79,7 @@ def main():
     p.add_argument("--tip-test", default="tip_repro_mcar50")
     p.add_argument("--ret-test", default="retr_corr_mcar50")
     p.add_argument("--k", type=int, default=20)
+    p.add_argument("--neighbors-dir", default=None)
     p.add_argument("--output", default=f"{R}/results/m70_gate")
     a = p.parse_args()
 
@@ -88,7 +89,9 @@ def main():
         ("val", a.tip_val, a.ret_val),
         ("test", a.tip_test, a.ret_test),
     ):
-        cells[split] = cell_features(*load(split, tip_run, ret_run, a.k), train_values)
+        cells[split] = cell_features(
+            *load(split, tip_run, ret_run, a.k, a.neighbors_dir), train_values
+        )
         print(f"{split}: {len(cells[split]['g'])} masked numeric cells", flush=True)
 
     model = HistGradientBoostingRegressor(
