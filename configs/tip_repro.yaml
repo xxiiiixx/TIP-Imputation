@@ -14,3 +14,11 @@ model:
 
 loss:
   image_aux_weight: 0.0            # 图像级多正样本项只对多图有意义
+
+# 评测默认值；命令行 --checkpoint / --output 覆盖。输出目录必须尚不存在，重复评测改这里或传 --output。
+experiments:
+  pretrained_checkpoint: /backup01/caiwang/TIP/DVM/runs/tip_repro/checkpoints/best.ckpt
+  mean:
+    evaluation_output: /backup01/caiwang/TIP/DVM/results/tip_repro_mean
+  tip_direct:
+    evaluation_output: /backup01/caiwang/TIP/DVM/results/tip_repro_tip_direct
