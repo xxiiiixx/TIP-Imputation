@@ -13,7 +13,8 @@ class EvidenceDataset(TIPBagDataset):
     索引 train_values 与 gallery 的 feat_visual。
     """
 
-    def __init__(self, cfg, split, neighbors, gallery, k=5, training=False, evaluation=False):
+    def __init__(self, cfg, split, neighbors, gallery, k=5, training=False,
+                 evaluation=False, contaminate=0.0):
         super().__init__(cfg, split, training=training, evaluation=evaluation)
         cached = np.load(neighbors)
         self.neighbors = cached["neighbors"][:, :k]
@@ -21,13 +22,23 @@ class EvidenceDataset(TIPBagDataset):
         self.train_values = np.load(f"{cfg['data']['root']}/train_values.npy")
         # mmap：多个 DataLoader worker 共享同一份页，不各复制 289 MB。
         self.gal_visual = np.load(f"{gallery}/feat_visual.npy", mmap_mode="r")
+        self.contaminate = contaminate
 
     def __getitem__(self, i):
         out = super().__getitem__(i)
         rows = self.neighbors[i]
+        dist = self.distances[i]
+        if self.training and self.contaminate > 0:
+            # 邻居污染：随机换成库里任意一条记录，距离置为该行最大，作为负样本
+            rows = rows.copy()
+            dist = dist.copy()
+            draw = np.random.rand(len(rows)) < self.contaminate
+            for j in np.flatnonzero(draw):
+                rows[j] = np.random.randint(len(self.train_values))
+                dist[j] = dist.max()
         out["ev_values"] = torch.from_numpy(self.train_values[rows])
         out["ev_visual"] = torch.from_numpy(np.asarray(self.gal_visual[rows], dtype=np.float32))
-        out["ev_dist"] = torch.from_numpy(self.distances[i])
+        out["ev_dist"] = torch.from_numpy(dist)
         return out
 
 
