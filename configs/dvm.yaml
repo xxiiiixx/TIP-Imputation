@@ -10,7 +10,7 @@ data:
   root: /backup01/caiwang/TIP/DVM/archive/data/dvm_multi_v1       # 由本文件的 prepare 段生成
   batch_size: 256                  # 按记录数分批：256 条记录 × 平均 3.6 张 ≈ 930 张图/步
                                    # 取 256 是为了和官方 1:1 的 batch 256 对齐 ITM 负样本池
-  sample: all                      # all | first | random，S3 三档对照的开关
+  sample: all                      # all | first | random，装几张图的对照开关
 
 prepare:
   k_max: 4                         # bag 的上限；图少的记录按实际张数装袋

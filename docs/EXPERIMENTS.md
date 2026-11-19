@@ -1,6 +1,6 @@
 # 跑法：预处理 → 训练 → 评测
 
-现役协议是 **`dvm_tip`**：对齐 TIP 论文（ECCV 2024）的一图一表划分。数字进服务器的 `docs/plan.md` 与 `docs/results.md`。
+现役协议是 **`dvm_tip`**：对齐 TIP 论文（ECCV 2024）的一图一表划分。跑出来的数字记到服务器 `docs/plan.md`。
 
 ## 1. 固定共同输入
 
@@ -78,12 +78,20 @@ python build_gallery.py --config configs/tip_repro.yaml \
     --batch-size 256 --num-workers 4 --output $R/gallery/dvm_tip_train
 ```
 
-每条记录编码成 `feat_visual.npy`（ResNet 池化，2048 维）与 `feat_itc.npy`（对比投影，
-维度随 `model.projection_dim`）两份 fp16，外加 `sample_ids.npy` / `adv_ids.npy` /
-`genmodel.npy` 三个对齐标识和 `metadata.json`。产物不预归一化，检索端自己 L2 归一化。
-图像走评测预处理（只 resize），同一张图每次编码结果一致。输出目录必须不存在。
+`--per-record first`（默认）每记录只编码一张，就是 `dvm_tip` 协议指定的那张，和训练/评测
+输入同源；`--per-record all` 按官方 `Image_table` 取该广告的全部视角（train 平均 5.95 张）。
 
-`--limit N` 只编码前 N 条，用于冒烟测试。
+两种表示同一次前向一起产出：`feat_visual.npy`（ResNet 池化，2048 维）与 `feat_itc.npy`
+（对比投影，维度随 `model.projection_dim`）。两者都存 fp16，外加 `sample_ids.npy` /
+`adv_ids.npy` / `genmodel.npy` 三个逐图对齐的标识和 `metadata.json`。产物不预归一化，
+检索端自己 L2 归一化。图像走评测预处理（只 resize），同一张图每次编码结果一致。
+
+`sample_ids.npy` 的语义随模式变：`first` 模式是记录的 `sample_id`，`all` 模式是官方
+`Image_name`。输出目录必须不存在；`--limit N` 只编码前 N 条（记录数或图像数），用于冒烟测试。
+
+现役两个库：`dvm_tip_train/`（70,565 张，主索引）与 `dvm_tip_train_allviews/`（420,139 张，
+消融用）。全视角库把同车型召回从 0.955 拉低到 0.884，因为视觉相似度被拍摄视角主导
+（top-1 邻居 71% 同 `Predicted_viewpoint`）——详见服务器 `docs/plan.md`。
 
 ## 7. 中断恢复
 

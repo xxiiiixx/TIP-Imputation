@@ -67,9 +67,9 @@ def evaluation_mask(values, observed, cfg):
         mask[rng.choice(ids, round(len(ids) * rate), replace=False)] = True
         mask = mask.reshape(values.shape)
     elif mechanism == "paper":
-        # TIP 论文 Table 2 的口径：类别字段整列遮掉（第 585 行 "we masked the
-        # categorical data input"），连续字段按 σ 逐单元遮，RMSE 只报连续字段。
-        # 这样算出的数值才和论文的 0.3899 / 0.4651 / 0.5055 同表可比。
+        # 本项目的旧口径：类别字段整列遮掉，连续字段按 σ 逐单元遮，RMSE 只报连续字段。
+        # 它不是论文的协议——官方用的是逐 cell 无放回的 RVM，对应上面的 mcar。
+        # 保留只为让归档结果可复跑；与论文对比一律用 mcar。
         nc = len(CATEGORICAL)
         mask = np.zeros(values.shape, bool)
         mask[:, :nc] = True

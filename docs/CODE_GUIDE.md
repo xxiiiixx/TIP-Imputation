@@ -12,9 +12,9 @@
 | 6 | `models/losses.py` | 每单元损失、按类别/数值分别归约、对比损失及 ITM 负采样 |
 | 7 | `common.py`、`train.py` | 配置解析、初始化/续训、Lightning 和 CSV 日志 |
 | 8 | `evaluate.py`、`tipbag_eval.py` | 统一 Mask 评测与 `mean` / `tip_direct` 两个参照；评测只有一种粒度（一条记录一个样本），`--sample first` 时就是官方一图一表口径 |
-| 9 | `build_gallery.py` | 把某个 split 的图编码成检索库：`visual`（ResNet 池化 2048 维）与 `itc`（对比投影）两种表示，只读 checkpoint，不训练 |
+| 9 | `build_gallery.py` | 把某个 split 的图编码成检索库：`--per-record first`（协议指定的一张）或 `all`（该广告的全部视角）；同时产出 `visual`（ResNet 池化 2048 维）与 `itc`（对比投影）两种表示，只读 checkpoint，不训练 |
 
-`tools/inspect_data.py` 是 Notebook 复用的数据准备函数，`tools/inspect_viewpoints.py` 是 S1 诊断脚本。模型与评测不依赖 Hydra、WandB 或注册表。
+`tools/inspect_data.py` 是 Notebook 复用的数据准备函数，`tools/inspect_viewpoints.py` 是视角结构的诊断脚本。模型与评测不依赖 Hydra、WandB 或注册表。
 
 `tests/` 是不需要 torch 的回归测试（`python -m unittest discover -s tests -v`）：守住"评测只剩 bag 一种粒度"与"模型只有 `TIPBag` 一套框架"这两条，防止 `--images`、逐行数据集或单图分支悄悄回来。
 

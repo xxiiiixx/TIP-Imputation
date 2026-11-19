@@ -94,7 +94,7 @@ def main():
     p.add_argument(
         "--mechanism",
         choices=("mcar", "mar", "mnar", "column", "paper"),
-        help="覆盖缺失机制；paper = 论文 Table 2 口径（类别整列遮、连续按 σ 遮）",
+        help="覆盖缺失机制；对齐论文用 mcar（= 官方 RVM，逐 cell 无放回）。paper 是本项目旧口径（类别整列遮、连续按 σ 遮），只为复跑归档结果",
     )
     p.add_argument("--split", help="覆盖评测 split（val/test）")
     p.add_argument("--checkpoint", help="覆盖 experiments.pretrained_checkpoint，用于同协议比两个模型")
@@ -129,7 +129,7 @@ def main():
         ev["checkpoint"] = a.checkpoint
     if a.output is not None:
         ev["output"] = a.output
-    # data.sample 决定 bag 里装几张图；S3 三档各自的 checkpoint 必须用自己的档来评，
+    # data.sample 决定 bag 里装几张图；不同档位的 checkpoint 必须用自己的档来评，
     # 否则 first 档的模型会在评测时看到全部图，两臂就不可比了。
     if a.sample is not None:
         cfg["data"]["sample"] = a.sample

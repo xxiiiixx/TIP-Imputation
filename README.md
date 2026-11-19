@@ -1,22 +1,17 @@
 # TIP-Imputation
 
-DVM 图像—表格联合预训练与缺失值重建。一条记录 = 一个样本 = 一行表格 + 1..k_max 张图（`TIPBag`，见 `models/tipbag.py`）；官方一图一表就是 `data.sample: first` + 单图产物的同一套代码。
+DVM 图像—表格联合预训练与缺失值重建。一条记录 = 一个样本 = 一行表格 + 1..n 张图（`TIPBag`）；现役协议是官方的**一图一表**（`data.sample: first`），多图整袋是同一套代码的特例。
 
-两个评测参照：
-
-| 实验名 | 行为 | 需要训练 |
-|---|---|---|
-| `mean` | 数值用训练集均值，类别用训练集众数 | 否 |
-| `tip_direct` | 预训练模型直接重建被遮盖字段（整袋进模型） | 否 |
+现役分支 `research/retrieval-gallery`：在 TIP 复现的基础上做**检索式补全**——到训练集的图像库里找相似车辆，用邻居的表补本记录的缺失字段。
 
 ## 阅读顺序
 
 1. **本文件**：安装、数据、最短运行路径。
-2. **[docs/README.md](docs/README.md)**：研究文档索引（problem / method / matrix / plan）。
+2. **[docs/README.md](docs/README.md)**：文档索引与当前进度。
 3. **[docs/CODE_GUIDE.md](docs/CODE_GUIDE.md)**：代码地图、张量形状、信息流、损失。
 4. **[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)**：跑法、命令行覆盖项、输出怎么读。
 5. **[docs/TIP_differences.md](docs/TIP_differences.md)**：与官方 `87c1908` 的逐项差异。
-6. 需要重建预处理产物时，从头执行 **[preprocess_dvm.ipynb](preprocess_dvm.ipynb)**。
+6. 需要重建预处理产物时，从头执行 **[prepare_tip.py](prepare_tip.py)**（复刻官方 notebook）。
 
 ## 安装
 
@@ -26,47 +21,51 @@ Python 3.12，依赖在 `requirements.txt`：PyTorch 2.5.1、torchvision 0.20.1�
 pip install -r requirements.txt
 ```
 
-默认单设备（批内负样本要求单卡）、128×128 图像、`data.batch_size: 256`——**按记录数计**，不是按图像数；一步大约 256×3.63 ≈ 930 张图。显存不足时调这个数。
+默认单设备（批内负样本要求单卡）、128×128 图像、`data.batch_size: 256`——**按记录数计**，不是按图像数。显存不足时调这个数。
 
 ## 数据与路径
 
-路径全在 `configs/dvm.yaml`（与 `configs/base.yaml` 深合并；base 放共用超参）。
+路径全在 `configs/tip_repro.yaml`（与 `configs/base.yaml` 深合并；base 放共用超参）。
 
 | 配置项 | 用途 |
 |---|---|
 | `prepare.raw_root` | 原始 DVM，含 `tables_V2.0/` |
-| `prepare.k_max` | 每条记录最多留几张图（默认 4：覆盖 61.4% 的图像） |
-| `data.root` | 预处理产物：表格、观测 Mask、manifest、metadata |
-| `data.image_root` | 图像目录；`data.image_format` 取 `jpg`（默认，直接解码 300×300 JPG）/ `npy` / `auto` |
-| `data.sample` | 袋里装几张：`all` 全装 / `first` 只装首图（= 官方口径）/ `random` 每步随机一张 |
+| `data.root` | 预处理产物 `dvm_tip`：表格、观测 Mask、manifest、metadata |
+| `data.image_root` | 图像目录；`data.image_format` 取 `jpg`（默认，直接解码 JPG）/ `npy` / `auto` |
+| `data.sample` | 袋里装几张：`first`（现役，= 官方一图一表）/ `all` / `random` |
 | `output` | 预训练输出目录 |
 | `experiments.pretrained_checkpoint` | 评测默认权重（命令行 `--checkpoint` 可覆盖） |
 
-`data.root` 下有 `metadata.json` 与 train/val/test 各一份 `*_values.npy`（float32 `[行数,17]`）、`*_observed.npy`（bool）、`*_manifest.csv`。**manifest 一行 = 一张图**，`sample_id` 是 `Adv_ID$$Image_name`；同一记录的多行共享同一份表格特征，装袋时按 `adv_id` 合并、表格只取首行。
+`data.root` 下有 `metadata.json` 与 train/val/test 各一份 `*_values.npy`（float32 `[行数,17]`）、`*_observed.npy`（bool）、`*_manifest.csv`。**manifest 一行 = 一张图**；一图一表协议下每行就是一条记录。
 
-不转 `.npy` 也能训练：每张 `300×300` 的 npy 约 270 KB，61 万张约 162 GB；直接读 JPG 只多花解码时间。
+数据协议 `dvm_tip_official`：复刻官方 notebook 的清洗链——先挂图像全表 dropna、一图一记录取首行、物理尺寸同车型填补并 ±50 抖动、按车型分层 40/10/50。计数 train 70,565 / val 17,642 / test 88,207，286 个车型。词表与标准化统计只在训练集拟合。
 
-数据协议 `raw_complete_case_train_only_v3_multi`：关联四个尺寸后删除任一输入字段缺失的广告，按 `minimum_model_count` 筛车型，每条记录留首图 + 随机补到 `k_max` 张，按车型分层 40/10/50 划分（同一 `Adv_ID` 的所有图进同一个 split）。词表与标准化统计只在训练集拟合；词表外类别标为不可观测，不纳入评分。
+多图协议（`dvm_multi_v1`）与完整样本协议（`dvm_complete_v3`）的产物已归档到服务器 `DVM/archive/`，对应配置 `configs/dvm.yaml` 保留但不再用于对齐论文。
 
 ## 运行
 
 ```bash
-# 1) 预处理（只跑一次；产物由 k_max 决定）
-python prepare.py --config configs/dvm.yaml
+# 1) 预处理（只跑一次；产物目录已存在会报错）
+python prepare_tip.py --raw-root $R/data --output $R/data/dvm_tip
 
-# 2) 预训练（500 epoch，按 val/mtr 早停；短跑试通用覆盖参数）
-python train.py --config configs/dvm.yaml
-python train.py --config configs/dvm.yaml --max-epochs 20 --warmup-epochs 2 --limit-val-batches 20 --output $RUN/smoke
+# 2) 预训练（按 val/mtr 早停，patience 50）
+python train.py --config configs/tip_repro.yaml
 
-# 3) 评测
-python evaluate.py --config configs/dvm.yaml --experiment mean
-python evaluate.py --config configs/dvm.yaml --experiment tip_direct \
-    --checkpoint $RUN/checkpoints/best.ckpt
+# 3) 评测（与论文同栏必须用 mcar）
+python evaluate.py --config configs/tip_repro.yaml --experiment tip_direct \
+    --split test --mechanism mcar --mask-rate 0.5
+python evaluate.py --config configs/tip_repro.yaml --experiment mean \
+    --split test --mechanism mcar --mask-rate 0.5
+
+# 4) 检索库
+python build_gallery.py --config configs/tip_repro.yaml \
+    --checkpoint $R/runs/tip_repro/checkpoints/best.ckpt --split train
 ```
 
-`--mechanism paper` 才是论文 Table 2 的口径（类别字段整列遮掉、只评连续字段）；默认 `mcar` 遮全部 17 个字段，比它低是正常的。输出目录已存在会直接报错，重跑请换目录。
+`--mechanism mcar` 按 cell 无放回抽样，等价于官方的 RVM，**对齐论文表格用这一档**。`--mechanism paper`（类别整列遮、连续按 σ 遮）是本项目的旧口径，只有归档结果用过，不要拿它比论文。输出目录已存在会直接报错，重跑请换目录。
 
 ## 输出
 
 - 训练：`config.yaml`、`metadata.json`、`metrics/metrics.csv`、`checkpoints/best.ckpt` 与 `last.ckpt`、`profile.json`。best 与早停都看 `val/mtr`。
 - 评测：`metrics.json`、`predictions.npz`、`config.yaml`。数值报原单位 MAE/RMSE，跨字段汇总报论文口径 `numerical_paper_standardized`（`sqrt(mean(MSE))`），类别单独报 Accuracy/Macro-F1，两者不合成跨量纲指标。
+- 检索库：`feat_visual.npy` / `feat_itc.npy` / `sample_ids.npy` / `adv_ids.npy` / `genmodel.npy` / `metadata.json`，两种表示都是 fp16 且不预归一化。
