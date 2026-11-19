@@ -106,6 +106,8 @@ python retrieve_impute.py --config configs/tip_repro.yaml \
 用 test 记录的图做 query，在 train 库里召回 top-`recall`，同一广告只留最高分那张，
 再**只在可见字段**（有真值且本次没被评测掩码遮住）上算距离重排，取前 k 反距离加权融合。
 `--signal visual` 换成长度 2048 的池化特征；默认 `itc`（128 维对比投影）。
+`--metric corr` 让每个目标字段各有一个距离，证据字段按与它的相关性加权；默认 `uniform` 共用距离。
+`--mask-rate` / `--mechanism` 覆盖评测掩码，必须与同组的 `evaluate.py` 一致。
 
 输出目录含 `metrics.json`（按 k 汇总）和逐 k 的 `predictions_k*.npz`，
 与 `evaluate.py` 的产物同样可以重算任何口径。
