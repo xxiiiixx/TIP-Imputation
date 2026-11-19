@@ -146,6 +146,10 @@ def main():
     p.add_argument("--gallery", required=True)
     p.add_argument("--signal", choices=("itc", "visual"), default="itc")
     p.add_argument("--metric", choices=("uniform", "corr"), default="uniform")
+    p.add_argument(
+        "--order", choices=("table", "image"), default="table",
+        help="候选排序依据：table=可见字段距离重排，image=沿用图像余弦顺序（不重排）",
+    )
     p.add_argument("--split", default="test")
     p.add_argument("--mask-rate", type=float, help="覆盖 evaluation.mask_rate")
     p.add_argument(
@@ -226,7 +230,12 @@ def main():
         n = codes.shape[1]
         prior = torch.tril(torch.ones(n, n, dtype=torch.bool, device=device), -1)
         keep = ~((codes[:, :, None] == codes[:, None, :]) & prior).any(-1)
-        dist = per_field_distance(q_values[lo:hi], gal_values[recall], q_visible[lo:hi], W)
+        if a.order == "image":
+            # 不重排：直接沿用图像余弦顺序，距离取 1−cos 以便走同一套加权。
+            d_img = (1.0 - sim.gather(1, recall)).clamp_min(0.0)
+            dist = d_img[:, :, None].expand(-1, -1, 17)
+        else:
+            dist = per_field_distance(q_values[lo:hi], gal_values[recall], q_visible[lo:hi], W)
         dist = dist.masked_fill(~keep[:, :, None], float("inf"))
         for f in fields:
             order = dist[..., f].argsort(dim=1)
@@ -265,6 +274,7 @@ def main():
                 "gallery": a.gallery,
                 "signal": a.signal,
                 "metric": a.metric,
+                "order": a.order,
                 "recall": a.recall,
                 "split": a.split,
                 "evaluation": cfg["evaluation"],
