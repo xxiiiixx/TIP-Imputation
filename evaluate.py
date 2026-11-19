@@ -109,6 +109,11 @@ def main():
         choices=("normal", "zero"),
         help="覆盖 evaluation.image：zero 把图置零，用来量图像对某个字段到底贡献多少",
     )
+    p.add_argument(
+        "--num-workers",
+        type=int,
+        help="覆盖 data.num_workers；共享机器上 /dev/shm 紧张时调小",
+    )
     a = p.parse_args()
 
     cfg = experiment_config(a.config, a.experiment)
@@ -131,6 +136,8 @@ def main():
     cfg["data"]["sample"] = sample_mode(cfg["data"]["sample"])
     if a.image is not None:
         ev["image"] = a.image
+    if a.num_workers is not None:
+        cfg["data"]["num_workers"] = a.num_workers
     checkpoint, baseline = ev["checkpoint"], ev["baseline"]
     if baseline not in (None, "mean_mode") or bool(checkpoint) == bool(baseline):
         p.error("在配置中设置 checkpoint 或 baseline=mean_mode，二者只能选一个。")
