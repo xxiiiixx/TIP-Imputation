@@ -139,6 +139,30 @@ def minmax_masked(x, keep):
     return (x - lo) / (hi - lo).clamp_min(1e-6)
 
 
+def table_recall(query, visible, gallery, cards):
+    """只用可见字段在整库召回：等权平均距离（类别 0/1，数值标准化平方差）。
+
+    与图像召回对照，用来分离「图能提供候选」这件事到底值多少。
+    返回 [Q, M] 距离，越小越像。"""
+    nc = len(cards)
+    vis = visible.float()
+    qn, cn = query[:, nc:], gallery[:, nc:]
+    vn = vis[:, nc:]
+    num = (
+        (vn * qn**2).sum(1, keepdim=True)
+        - 2 * (vn * qn) @ cn.T
+        + vn @ (cn**2).T
+    )
+    total = vis[:, :nc].sum(1, keepdim=True).expand(query.shape[0], gallery.shape[0]).clone()
+    for j in range(nc):
+        qh = torch.zeros(query.shape[0], cards[j], device=query.device)
+        qh.scatter_(1, query[:, j].long().unsqueeze(1), 1.0)
+        ch = torch.zeros(gallery.shape[0], cards[j], device=gallery.device)
+        ch.scatter_(1, gallery[:, j].long().unsqueeze(1), 1.0)
+        total -= vis[:, j][:, None] * (qh @ ch.T)
+    return (num + total) / vis.sum(1, keepdim=True).clamp_min(1.0)
+
+
 def aggregate_field(values, weights, size=None):
     """[Q,k] 加权；size=None 时是加权均值（数值），否则是加权投票（类别）。"""
     if size is None:
@@ -158,6 +182,10 @@ def main():
     p.add_argument(
         "--order", choices=("table", "image"), default="table",
         help="候选排序依据：table=可见字段距离重排，image=沿用图像余弦顺序（不重排）",
+    )
+    p.add_argument(
+        "--recall-source", choices=("image", "table"), default="image",
+        help="候选怎么来：image=图像嵌入召回（默认），table=只用可见字段在整库召回",
     )
     p.add_argument(
         "--fuse", type=float, default=None,
@@ -201,9 +229,13 @@ def main():
     if not train_observed.all():
         raise RuntimeError("train 有未观测的格子；检索库要求邻居的表是完整的")
 
-    gal = np.load(f"{a.gallery}/feat_{a.signal}.npy").astype(np.float32)
-    gal = torch.from_numpy(gal).to(device)
-    gal = gal / torch.linalg.norm(gal, dim=1, keepdim=True)
+    if a.recall_source == "table" and (a.order == "image" or a.fuse is not None):
+        raise ValueError("--recall-source table 时没有图像分数可用，不能配合 --order image / --fuse")
+    gal = None
+    if a.recall_source == "image":
+        gal = np.load(f"{a.gallery}/feat_{a.signal}.npy").astype(np.float32)
+        gal = torch.from_numpy(gal).to(device)
+        gal = gal / torch.linalg.norm(gal, dim=1, keepdim=True)
     gal_adv = np.load(f"{a.gallery}/adv_ids.npy").astype(str)
     gal_values = torch.from_numpy(train_values).to(device)
     # 广告代号：召回后同一广告只保留分数最高（位置最靠前）的那一张。
@@ -218,11 +250,13 @@ def main():
         W = field_weight_matrix(train_values, cards).to(device)
     W = W.to(device)
 
-    model = load_model(a.checkpoint, cfg, meta).to(device).eval()
-    print(f"encoding {len(manifest)} queries", flush=True)
-    emb = encode(model, cfg, manifest["image_npy"].tolist(), cfg["data"]["batch_size"], device)
-    query = torch.from_numpy(emb[a.signal]).to(device)
-    query = query / torch.linalg.norm(query, dim=1, keepdim=True)
+    query = None
+    if a.recall_source == "image":
+        model = load_model(a.checkpoint, cfg, meta).to(device).eval()
+        print(f"encoding {len(manifest)} queries", flush=True)
+        emb = encode(model, cfg, manifest["image_npy"].tolist(), cfg["data"]["batch_size"], device)
+        query = torch.from_numpy(emb[a.signal]).to(device)
+        query = query / torch.linalg.norm(query, dim=1, keepdim=True)
 
     out = new_output_dir(a.output)
     (out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
@@ -236,8 +270,13 @@ def main():
 
     for lo in range(0, len(manifest), a.chunk):
         hi = min(lo + a.chunk, len(manifest))
-        sim = query[lo:hi] @ gal.T
-        recall = sim.topk(min(a.recall, sim.shape[1]), dim=1).indices
+        if a.recall_source == "table":
+            d_all = table_recall(q_values[lo:hi], q_visible[lo:hi], gal_values, cards)
+            recall = d_all.topk(min(a.recall, d_all.shape[1]), dim=1, largest=False).indices
+            sim = None
+        else:
+            sim = query[lo:hi] @ gal.T
+            recall = sim.topk(min(a.recall, sim.shape[1]), dim=1).indices
         # 同一广告只留分数最高（排在最前）的一张：与更靠前的候选比较一次即可。
         codes = adv_code[recall]  # [Q,N]
         n = codes.shape[1]
@@ -296,6 +335,7 @@ def main():
                 "signal": a.signal,
                 "metric": a.metric,
                 "order": a.order,
+                "recall_source": a.recall_source,
                 "fuse": a.fuse,
                 "recall": a.recall,
                 "split": a.split,
